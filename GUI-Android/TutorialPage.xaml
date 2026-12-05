@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="FileEncryptorMobile.TutorialPage"
+             xmlns:local="clr-namespace:FileEncryptorMobile"
+             Title="{local:Zh 新手教程}"
+             BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceMutedLight}, Dark={StaticResource SurfaceMutedDark}}">
+
+    <Grid RowDefinitions="*,Auto,*" Padding="{StaticResource PagePadding}">
+
+        <Border Grid.Row="1" Style="{StaticResource DialogCard}">
+            <Grid RowDefinitions="Auto,Auto,*,Auto"
+                  RowSpacing="{StaticResource CardSpacing}">
+                <Label x:Name="LblHeading" Grid.Row="0" Style="{StaticResource DialogTitle}"
+                       HorizontalTextAlignment="Center" />
+                <HorizontalStackLayout x:Name="PageDots" Grid.Row="1"
+                                       HorizontalOptions="Center" Spacing="6" />
+                <ScrollView Grid.Row="2">
+                    <Label x:Name="LblBody" FontSize="{StaticResource FontSizeBody}"
+                           VerticalTextAlignment="Start" LineBreakMode="WordWrap" />
+                </ScrollView>
+                <Label x:Name="LblCounter" Grid.Row="3" Style="{StaticResource Caption}"
+                       HorizontalTextAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2" ColumnDefinitions="*,*,*"
+              ColumnSpacing="{StaticResource SpaceMd}"
+              VerticalOptions="Start">
+            <Button x:Name="BtnPrev" Grid.Column="0" Text="{local:Zh 上一页}"
+                    Style="{StaticResource SecondaryButton}" Clicked="OnPrev" />
+            <Button x:Name="BtnNext" Grid.Column="1" Text="{local:Zh 下一页}"
+                    Style="{StaticResource PrimaryButton}" Clicked="OnNext" />
+            <Button x:Name="BtnSkip" Grid.Column="2" Text="{local:Zh 跳过}"
+                    Style="{StaticResource SecondaryButton}" Clicked="OnSkip" />
+        </Grid>
+    </Grid>
+</ContentPage>

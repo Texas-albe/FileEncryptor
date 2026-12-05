@@ -9,7 +9,7 @@ using FileEncryptorGUI.Models;
 
 namespace FileEncryptorGUI;
 
-// 已挂载加密盘列
+// 已挂载加密盘列表：显示盘符/目录与锁定状态；双击处于锁定状态的盘即弹出解锁密码框（仅输入一次）。
 public sealed partial class MountedVaultsDialog : ContentDialog
 {
     private readonly string _mounter;
@@ -100,8 +100,8 @@ public sealed partial class MountedVaultsDialog : ContentDialog
                                     : ThemeService.BrushFor("AppTextSecondaryBrush", RequestedTheme),
                 Width = 70,
             });
-            // 双击解锁
-            // 同一 XamlRoot 不能双
+            // 双击解锁：先 Hide 本页再触发宿主解锁（宿主会弹密码框，
+            // 同一 XamlRoot 不能双 ContentDialog 并存，顺序倒置即「双击没反应」）
             row.DoubleTapped += async (_, _) =>
             {
                 if (locked && !string.IsNullOrEmpty(m.VaultDir))

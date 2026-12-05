@@ -7,12 +7,12 @@ namespace FileEncryptorGUI.Services;
 // 探测 CLI 路径
 public static class FileEncryptorLocator
 {
-    public const string GuiVersion = "3.2.0";
+    public const string GuiVersion = "3.3.0";
     public static string CliDownloadUrl =>
         $"https://github.com/Texas-albe/FileEncryptor/releases/tag/GUI{GuiVersion}_CLI{ExpectedCliVersion}";
 
     // 配套 CLI 版本
-    public static string ExpectedCliVersion => "3.2.0";
+    public static string ExpectedCliVersion => "3.3.0";
 
     public static string[] GetExpectedNames()
     {
@@ -21,7 +21,7 @@ public static class FileEncryptorLocator
         {
             $"FileEncryptorCLI-{ver}-cmd-Windows.exe",
             // 预发布后缀
-            "FileEncryptorCLI-3.2.0-cmd-Windows.exe",
+            "FileEncryptorCLI-3.3.0-cmd-Windows.exe",
             "FileEncryptorCLI.exe",
             "FileEncryptor.exe",
             "file-encryptor-cli.exe",
@@ -29,7 +29,6 @@ public static class FileEncryptorLocator
         };
     }
 
-    // 加密盘挂载持有
     public static string[] GetMounterExpectedNames()
     {
         if (OperatingSystem.IsWindows())
@@ -75,7 +74,6 @@ public static class FileEncryptorLocator
     public static string? Locate()
     {
         // 探测
-        // 免得调用点各写
         var hit = LocateCore();
         CleanupOutdated(hit);
         return hit;
@@ -112,11 +110,7 @@ public static class FileEncryptorLocator
         return foundPath != null;
     }
 
-    // 清掉程序目录里
-    // 为什么要清
-    // 升级装新版
-    // 只删版本号严格
-    // 免得用户手动放
+    // 清掉程序目录里版本号低于目标版本的 CLI。
     public static string[] CleanupOutdated(string? keepPath = null)
     {
         var want = ParseVersion(ExpectedCliVersion);
@@ -124,7 +118,6 @@ public static class FileEncryptorLocator
         var removed = new List<string>();
         if (want == null) return removed.ToArray();
 
-        // 只看程序目录
         var dir = AppContext.BaseDirectory;
         string[] files;
         try { files = Directory.GetFiles(dir); }
@@ -134,7 +127,6 @@ public static class FileEncryptorLocator
         {
             var fileVer = CliVersionOfFile(Path.GetFileName(f));
             if (fileVer == null) continue;
-            // 只删严格低于目
             if (!VersionLess(fileVer.Value, want.Value)) continue;
             if (keepFull != null
                 && string.Equals(Path.GetFullPath(f), keepFull, StringComparison.OrdinalIgnoreCase))
@@ -146,30 +138,26 @@ public static class FileEncryptorLocator
             }
             catch
             {
-                // 正在运行 / 无权限
             }
         }
         return removed.ToArray();
     }
 
-    // "FileEncryptorCLI
     private static (int Major, int Minor, int Patch)? CliVersionOfFile(string fileName)
     {
-        // 只认自带版本号
+        // 只认自带版本号的文件名，别的 exe 一律不碰
         if (!fileName.StartsWith("FileEncryptorCLI-", StringComparison.OrdinalIgnoreCase))
             return null;
         var rest = fileName.Substring("FileEncryptorCLI-".Length);
         // 版本号段
         // 不能用 IndexOfAny
-        // "2.8.1-cmd-Windows.exe"
-        // 0.0 < 2.7.1 于
         var end = rest.IndexOf('-');
         if (end < 0) end = rest.IndexOf('.');
         if (end <= 0) return null;
         return ParseVersion(rest.Substring(0, end));
     }
 
-    // a < b
+    // a < b 则为 true（可空元组不支持 <，逐段比）
     private static bool VersionLess(
         (int Major, int Minor, int Patch) a,
         (int Major, int Minor, int Patch) b)

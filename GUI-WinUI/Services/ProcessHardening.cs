@@ -4,11 +4,7 @@ using System.Security.Principal;
 
 namespace FileEncryptorGUI.Services;
 
-// P0-1 进程对象 DACL 加固
 // 背景
-// 父进程传入自定
-// 使同机其他非特
-// 失败一律静默
 internal static class ProcessHardening
 {
     private const uint SDDL_REVISION_1 = 1;
@@ -50,7 +46,6 @@ internal static class ProcessHardening
     private static extern bool SetProcessMitigationPolicy(
         int policy, ref ProcessMitigationImageLoadPolicy p, int size);
 
-    // P1-2 镜像加载策略
     // 必须
     public static void HardenImageLoad()
     {
@@ -66,8 +61,7 @@ internal static class ProcessHardening
         catch { }
     }
 
-    // P1-3 把自身登记进 WER 排
-    // 全部用户需要管
+    // 全部用户需要管理员权限，失败退化为仅当前用户。失败静默。
     public static void DisableCrashDump()
     {
         try
@@ -80,7 +74,7 @@ internal static class ProcessHardening
         catch { }
     }
 
-    // P2 调试器检测
+    // 调试器检测
     public static bool IsDebuggerAttached()
     {
         try
@@ -121,7 +115,7 @@ internal static class ProcessHardening
         }
         catch
         {
-            // 加固失败不阻断
+            // 加固失败不阻断启动
         }
     }
 }

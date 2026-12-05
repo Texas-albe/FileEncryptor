@@ -11,7 +11,7 @@ public partial class ProgressPage : ContentView
     private BatchRun? _run;
     private Func<bool>? _externalCancel;
 
-    // 浮层实例常驻到
+    // 浮层实例常驻到 App 结束，省得每次重建
     private static ProgressPage? _panel;
     private static Grid? _root;
 
@@ -54,7 +54,6 @@ public partial class ProgressPage : ContentView
         LblFile.Text = s.Count > 0
             ? $"[{s.Index}/{s.Count}] {s.Current}"
             : s.Current;
-        // 单文件进度只
         bool hasFileProgress = s.CurTotal > 0;
         BarFile.IsVisible = hasFileProgress;
         BarFile.Progress = hasFileProgress ? s.CurPct / 100 : 0;
@@ -87,7 +86,6 @@ public partial class ProgressPage : ContentView
 
     public static bool RequestCancelCurrent() => _panel?.RequestCancel() ?? false;
 
-    // 挂到指定页
     public static void Show(Page? host = null)
     {
         var page = (host ?? Shell.Current?.CurrentPage) as ContentPage;
@@ -100,6 +98,7 @@ public partial class ProgressPage : ContentView
             int g = Interlocked.Increment(ref s_fadeGen);
             _panel.CancelAnimations();
             _panel.Opacity = 0;
+            _panel.InputTransparent = false;
             root.Children.Add(_panel);
             _ = _panel.FadeTo(1, 180, Easing.CubicOut);
         }
@@ -118,6 +117,7 @@ public partial class ProgressPage : ContentView
         // 淡出后代次校验
         int gen = Interlocked.Increment(ref s_fadeGen);
         panel.CancelAnimations();
+        panel.InputTransparent = true;
         _ = FadeOutAsync(root, panel, gen);
     }
 
@@ -176,7 +176,6 @@ public partial class ProgressPage : ContentView
     }
 
     // 浮层展示期间执
-    // after 用来展示本次结
     // 保证每次操作
     public static async Task<T> RunAsync<T>(ContentPage owner, string title,
         Func<BatchTracker, CancellationToken, Task<T>> work, Func<T, Task>? after = null)
@@ -197,9 +196,7 @@ public partial class ProgressPage : ContentView
         var act = Platform.CurrentActivity;
         if (act is not null)
         {
-            // 任务启动即补申
             try { MainActivity.EnsureNotificationPermission(act as global::Android.App.Activity); } catch { }
-            // 前台服务起不来
             try { BatchForegroundService.Attach(act, title, tracker, RequestCancelCurrent); }
             catch { }
         }

@@ -1,11 +1,3 @@
-// 敏感缓存清理
-// cache 下四类明文痕迹
-// cim_* SAF 只给临时读权限
-// thumbs/ 库内图片/视频解
-// thumbsrc/ 缩略图生成过程
-// view/ 画廊全图解密
-// viewsrc/ 全图生成过程
-// preview/ 点开预览时整文
 using Microsoft.Maui.Storage;
 
 namespace FileEncryptorMobile.Services;
@@ -31,7 +23,7 @@ public static class CacheJanitor
     }
 
     // 锁库时用
-    // 切后台可能正压
+    // 锁库时用，切后台可能正在解压
     public static void PurgeOnLock()
     {
         try
@@ -42,20 +34,17 @@ public static class CacheJanitor
         catch { }
     }
 
-    // 单个 SAF 副本用完即
     public static void DeleteCim(string? path)
     {
         if (string.IsNullOrEmpty(path)) return;
         TryDeleteFile(path);
     }
 
-    // 用户二次确认
     public static int PurgeExports()
     {
         int n = 0;
         string def = "";
         try { def = FileEncryptorMobile.Platforms.Android.VaultStorageHelper.ExportDir(); } catch { }
-        // 默认导出目录
         if (def.Length > 0 && Directory.Exists(def))
         {
             try
@@ -65,7 +54,6 @@ public static class CacheJanitor
             }
             catch { }
         }
-        // 自定义目录可能
         string custom = "";
         try { custom = Preferences.Default.Get("crypto_out_dir", ""); } catch { }
         if (!string.IsNullOrEmpty(custom) && !SameDir(custom, def))

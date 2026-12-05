@@ -1,16 +1,19 @@
-<UserControl
+﻿<UserControl
     x:Class="FileEncryptorGUI.SettingsTabView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+    xmlns:controls="using:Microsoft.UI.Xaml.Controls"
+    xmlns:local="using:FileEncryptorGUI">
 
-    <ScrollViewer Margin="16,12,16,12" Padding="0,0,12,0" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="12" MaxWidth="900" HorizontalAlignment="Left">
+    <!-- 设置按组分 和别端一个样 -->
+    <ScrollViewer Margin="8,8,8,8" Padding="0,0,12,0" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="10" MaxWidth="900" HorizontalAlignment="Left">
 
+            <TextBlock Text="外观" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
             <controls:Border Style="{StaticResource AppCardBorderStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="主题" Style="{StaticResource AppSectionHeaderTextStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,4,0,0">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="主题" FontSize="14" />
+                    <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,2,0,0">
                         <RadioButton x:Name="ThemeLightRb" Content="浅色" GroupName="Theme" Checked="OnThemeLight" />
                         <RadioButton x:Name="ThemeDarkRb" Content="深色" GroupName="Theme" Checked="OnThemeDark" />
                         <RadioButton x:Name="ThemeSystemRb" Content="跟随系统" GroupName="Theme" Checked="OnThemeSystem" />
@@ -19,9 +22,31 @@
             </controls:Border>
 
             <controls:Border Style="{StaticResource AppCardBorderStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="语言" Style="{StaticResource AppSectionHeaderTextStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,4,0,0">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="材质" FontSize="14" />
+                    <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,2,0,0">
+                        <RadioButton x:Name="BgAcrylicRb" Content="Acrylic" GroupName="BgMode" Checked="OnBgAcrylic" />
+                        <RadioButton x:Name="BgMicaRb" Content="Mica" GroupName="BgMode" Checked="OnBgMica" />
+                        <RadioButton x:Name="BgFlatRb" Content="Solid" GroupName="BgMode" Checked="OnBgFlat" />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="120,*" Margin="0,6,0,0" ColumnSpacing="0">
+                        <TextBlock Grid.Column="0" Text="浓度" Style="{StaticResource AppFieldLabelTextStyle}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                            <controls:Slider x:Name="BgTintSlider" Minimum="0" Maximum="90" StepFrequency="1"
+                                             Width="260" HorizontalAlignment="Left"
+                                             ValueChanged="OnBgTintChanged"
+                                             PointerReleased="OnBgTintReleased" />
+                            <TextBlock x:Name="BgTintValue" VerticalAlignment="Center"
+                                       Style="{StaticResource AppCaptionTextStyle}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </controls:Border>
+
+            <controls:Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="语言" FontSize="14" />
+                    <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,2,0,0">
                         <RadioButton x:Name="LangZhRb" Content="简体中文" GroupName="Lang" Checked="OnLangZh" />
                         <RadioButton x:Name="LangEnRb" Content="English" GroupName="Lang" Checked="OnLangEn" />
                         <RadioButton x:Name="LangRuRb" Content="Русский" GroupName="Lang" Checked="OnLangRu" />
@@ -30,40 +55,63 @@
             </controls:Border>
 
             <controls:Border Style="{StaticResource AppCardBorderStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="背景" Style="{StaticResource AppSectionHeaderTextStyle}" />
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
-                        <TextBox x:Name="BgImageEdit" Grid.Column="0" PlaceholderText="背景图片路径（留空使用亚克力效果）" />
+                <StackPanel Spacing="6">
+                    <TextBlock Text="背景" FontSize="14" />
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2,0,0">
+                        <TextBox x:Name="BgImageEdit" Grid.Column="0" PlaceholderText="背景图片路径" />
                         <Button Grid.Column="1" Content="浏览..." Click="OnBrowseBackground" />
-                        <Button Grid.Column="2" Content="清除" Click="OnClearBackground" />
+                        <Button Grid.Column="2" Content="清空" Click="OnClearBackground" />
                         <Button Grid.Column="3" Content="应用" Click="OnApplyBackground" Style="{StaticResource AppPrimaryButtonStyle}" />
                     </Grid>
-                    <TextBlock Text="支持 PNG / JPG / BMP / WebP 格式。"
+                    <TextBlock Text="支持的格式：PNG / JPG / BMP / WebP。"
                                Style="{StaticResource AppCaptionTextStyle}" TextWrapping="Wrap" />
                 </StackPanel>
             </controls:Border>
 
+            <TextBlock Text="安全" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
             <controls:Border Style="{StaticResource AppCardBorderStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="程序" Style="{StaticResource AppSectionHeaderTextStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="校验审计日志" FontSize="14" />
+                    <Button Content="校验审计..." Click="OnAuditVerify" Margin="0,2,0,0" />
+                </StackPanel>
+            </controls:Border>
+
+            <TextBlock Text="成就" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
+            <controls:Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="6">
+                    <Button Content="成就面板..." Click="OnOpenAchievementsPanel" />
+                </StackPanel>
+            </controls:Border>
+
+            <TextBlock Text="关于" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
+            <controls:Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="© 瑶璎珞。软件按现状提供，请自行妥善保存恢复密钥。"
+                               Style="{StaticResource AppCaptionTextStyle}" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="6" ColumnSpacing="8" Margin="0,2,0,0">
+                        <Button Grid.Column="0" Grid.Row="0" Content="检查更新..." Click="OnCheckForUpdate" />
+                        <Button Grid.Column="1" Grid.Row="0" Content="鸣谢..." Click="OnCredits" />
+                        <Button Grid.Column="0" Grid.Row="1" Content="新手教程..." Click="OnOpenTutorial" />
+                        <Button Grid.Column="1" Grid.Row="1" Content="README 摘要..." Click="OnReadme" />
+                    </Grid>
+                </StackPanel>
+            </controls:Border>
+
+            <TextBlock Text="诊断" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
+            <controls:Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="程序" FontSize="14" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                         <Button Content="重新检测 CLI 程序" Click="OnRetryCliDetection" />
                         <Button Content="编辑 CLI 配置" Click="OnEditConfig" />
                     </StackPanel>
                 </StackPanel>
             </controls:Border>
 
+            <TextBlock Text="作者的小巧思" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="13,0,0,0" />
             <controls:Border Style="{StaticResource AppCardBorderStyle}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="关于" Style="{StaticResource AppSectionHeaderTextStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                        <Button Content="检查更新..." Click="OnCheckForUpdate" />
-                        <Button Content="鸣谢..." Click="OnCredits" />
-                        <Button Content="README 摘要..." Click="OnReadme" />
-                    </StackPanel>
-                </StackPanel>
+                <local:MusicPlayerView />
             </controls:Border>
-
         </StackPanel>
     </ScrollViewer>
 </UserControl>

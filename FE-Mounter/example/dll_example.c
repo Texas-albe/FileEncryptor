@@ -1,6 +1,6 @@
 /* FE-Mounter 示例：用 libvdisk（vdisk.dll）C ABI 读一个加密库。
  *
- * 演示 §5.2 契约的典型用法：open → unlock → readdir → getattr → read → close。
+ * 演示典型用法：open → unlock → readdir → getattr → read → close。
  * 链接 vdisk.lib（vdisk.dll 的导入库）；运行时需 vdisk.dll 在同目录或 PATH。
  * 第三方应用消费 libvdisk 的最小完整示例。
  *
@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     printf("目录树:\n");
     print_tree(h, "/");
 
-    /* 读第一个文件的前 32 字节（§1 随机块读，O(1) 定位） */
+    /* 读第一个文件的前 32 字节（随机块读，O(1) 定位） */
     uint64_t count = 0;
     vdisk_readdir(h, "/", NULL, &count);
     if (count > 0) {

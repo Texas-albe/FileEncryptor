@@ -1,4 +1,3 @@
-// 外挂字幕解析
 // SRT 完整解析
 using System.Text;
 
@@ -23,7 +22,6 @@ public sealed class SubtitleTrack
     private SubtitleTrack(SubtitleCue[] cues) => _cues = cues;
     public int Count => _cues.Length;
 
-    // 取当前文本
     public string? TextAt(long positionMs)
     {
         for (int i = 0; i < _cues.Length; i++)
@@ -36,7 +34,6 @@ public sealed class SubtitleTrack
     }
 
     // 探测同目录同名 .srt
-    // 字幕是派生明文
     public static SubtitleTrack? TryLoad(string videoPath)
     {
         try
@@ -73,7 +70,6 @@ public sealed class SubtitleTrack
     private static string[] SplitLines(string text) =>
         text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
-    // 超限不加载
     private static bool WithinLimit(string path)
     {
         try { return new FileInfo(path).Length <= MaxFileBytes; }

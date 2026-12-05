@@ -44,7 +44,7 @@ public sealed partial class VaultMountDialog : ContentDialog
         };
         panel.Children.Add(new TextBlock { Text = L10n.T("盘符"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         panel.Children.Add(MpBox);
-        // 固定 1 分钟空闲自
+        // 固定 1 分钟空闲自动锁（--idle-timeout），这里只告知、不给开关
         panel.Children.Add(new TextBlock
         {
             Text = L10n.T("挂载后 1 分钟无操作将自动锁定。"),
@@ -82,7 +82,6 @@ public sealed partial class VaultMountDialog : ContentDialog
         }
 
         // 挂载前格式化
-        // 适合「盘里有旧数
         FmtChk = new CheckBox
         {
             Content = L10n.T("挂载前清空此加密盘（格式化）"),

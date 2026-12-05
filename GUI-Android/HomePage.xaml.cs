@@ -22,9 +22,23 @@ public partial class HomePage : ContentPage
         VaultService.LockOnLeaveVault();   // 离开加密库 Tab 即锁
         UiFx.AppearFade(this);   // Tab 切换淡入过渡
         RefreshStatus();
+        RefreshBirthday();
         SubscribeTask();
-        // 加密中退出
         BatchRuns.ShowProgress();
+    }
+
+    // 国庆横幅：节日期间显示，平时藏起来。
+    // 桌面端是整身换红，移动端只在强调元素上用 —— 手机屏幕小，红铺一片晃眼。
+    private void RefreshBirthday()
+    {
+        if (!NationalDayTheme.IsActive())
+        {
+            BirthdayCard.IsVisible = false;
+            return;
+        }
+        BirthdayCard.IsVisible = true;
+        LblBirthday.Text = NationalDayTheme.BirthdayMessage();
+        LblBirthdaySub.Text = L10n.T("国庆期间本应用也跟着应景换了个配色，平时还是老样子。");
     }
 
     protected override void OnDisappearing()
@@ -130,7 +144,6 @@ public partial class HomePage : ContentPage
 
     private void OnOpenSettings(object? sender, EventArgs e) => GoTab(nameof(SettingsPage));
 
-    // 检查
     private void OnCheckUpdate(object? sender, EventArgs e)
         => _ = SettingsPage.CheckUpdateAsync(this, BtnUpdate);
 }

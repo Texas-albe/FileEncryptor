@@ -1,24 +1,63 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using FileEncryptorGUI.Services;
+using FileEncryptorGUI.ViewModels;
 
 namespace FileEncryptorGUI;
 
 // 主页工作区标签
-// 控件字段全部 public
-// MainWindow 通过 ActiveHome 代理属性访
+// 字段全 public 老娘懒得再写一遍
 public sealed partial class HomeTabView : UserControl
 {
     private MainWindow? Host => MainWindow.Instance;
 
+    // 崩了查这个
+    private static void FeDiag(string s)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(System.Environment.GetFolderPath(
+                System.Environment.SpecialFolder.LocalApplicationData), "FileEncryptor", "GUI");
+            System.IO.Directory.CreateDirectory(dir);
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "home_diag.log"),
+                System.DateTime.Now.ToString("HH:mm:ss") + " " + s + "\n");
+        }
+        catch {  }
+    }
+
     public HomeTabView()
     {
-        InitializeComponent();
-        // Binding 依赖 DataContext 指向主窗体
+        FeDiag("ctor enter");
+        try
+        {
+            InitializeComponent();
+            FeDiag("xaml ok FileList=" + (FileList != null));
+        }
+        catch (System.Exception ex)
+        {
+            FeDiag("xaml FAIL " + ex);
+            throw;
+        }
         DataContext = MainWindow.Instance;
+        // 命令预览跟着主窗口的 ViewModel 走。DataContext 是 MainWindow，
+        // 绑 ViewModel.CommandPreview 收不到子属性变更，直接订阅更稳
+        var vm = MainWindow.Instance?.ViewModel;
+        if (vm != null)
+        {
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainViewModel.CommandPreview))
+                    CommandPreviewBox.Text = vm.CommandPreview;
+            };
+            CommandPreviewBox.Text = vm.CommandPreview;
+        }
+        // 构造期碰就NRE 妈的
+        Loaded += (_, _) =>
+        {
+            if (MainWindow.Instance is { } win && FileList != null && FileList.ItemsSource == null)
+                FileList.ItemsSource = win.ViewModel.InputPaths;
+        };
 
-        // WinUI 的横向滚动条
-        // 滚动条显示时内
         foreach (var scroller in new[] { ActionScroll, KeyMgmtScroll, WrapScroll, OptionsScroll })
         {
             scroller.LayoutUpdated += (_, _) =>
@@ -28,6 +67,7 @@ public sealed partial class HomeTabView : UserControl
                     scroller.Padding = new Thickness(0, 0, 0, reserve);
             };
         }
+        FeDiag("ctor done");
     }
 
     private void OnActionRadioChecked(object sender, RoutedEventArgs e) => Host?.OnActionRadioChecked(sender, e);
@@ -50,7 +90,7 @@ public sealed partial class HomeTabView : UserControl
     private void OnIdentityChanged(object sender, TextChangedEventArgs e) => Host?.OnIdentityChanged(sender, e);
     private void OnIntoVaultChanged(object sender, RoutedEventArgs e) => Host?.OnIntoVaultChanged(sender, e);
     private void OnItemCheckedChanged(object sender, RoutedEventArgs e) => Host?.OnItemCheckedChanged(sender, e);
-    private void OnItemLoaded(object sender, RoutedEventArgs e) => Host?.OnItemLoaded(sender, e);
+    private void OnFileListContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs e) => Host?.OnFileListContainerChanging(sender, e);
     private void OnKeyMgmtRadioChecked(object sender, RoutedEventArgs e) => Host?.OnKeyMgmtRadioChecked(sender, e);
     private void OnKeyfileChanged(object sender, TextChangedEventArgs e) => Host?.OnKeyfileChanged(sender, e);
     private void OnModeChanged(object sender, SelectionChangedEventArgs e) => Host?.OnModeChanged(sender, e);

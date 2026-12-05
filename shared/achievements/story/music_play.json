@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "music_play",
+    "title": {
+      "text": "来点背景音",
+      "text_en": "Background Tune",
+      "text_ru": "Фоновая мелодия"
+    },
+    "description": {
+      "text": "播放一首加密曲库里的歌",
+      "text_en": "Play a track from the encrypted library",
+      "text_ru": "Воспроизвести трек из зашифрованной библиотеки"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:music_play"
+    }
+  }
+}

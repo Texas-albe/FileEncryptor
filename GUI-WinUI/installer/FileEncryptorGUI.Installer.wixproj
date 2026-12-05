@@ -2,14 +2,17 @@
   <PropertyGroup>
     <!-- 版本 3.2.0。覆盖安装的文件替换问题由 Product.wxs 的
          MajorUpgrade AllowSameVersionUpgrades="yes" 解决（相同版本也先卸后装），不靠版本号递增。 -->
-    <GuiVersion>3.2.0</GuiVersion>
+    <GuiVersion>3.3.0</GuiVersion>
     <!-- CLI 产物名由 CMake project(VERSION) 拼出，只支持数值版（无 -alpha.N），故独立定义 -->
-    <CliVersion>3.2.0</CliVersion>
+    <CliVersion>3.3.0</CliVersion>
     <OutputType>Package</OutputType>
     <OutputName>FileEncryptorGUI-$(GuiVersion)-WinUI-Windows</OutputName>
     <Platform>x64</Platform>
     <!-- 发布目录唯一来源：PublishDir 变量与 StageCliAfterPublish 拷贝目标共用，避免路径不一致 -->
-    <GuiPublishDir>..\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish</GuiPublishDir>
+    <!-- 目标框架跟 GUI 工程保持一致（net10.0）。写死 net8.0 时，程序已升到 net10.0，
+         这里仍指向旧的 net8.0 输出目录，MSI 会把中午那版陈旧二进制装进系统
+         （表现：装完还是旧界面、命令预览条没有、设置不落盘）。 -->
+    <GuiPublishDir>..\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\publish</GuiPublishDir>
     <DefineConstants>PublishDir=$(GuiPublishDir);Version=$(GuiVersion);ProductVersion=$(GuiVersion)</DefineConstants>
     <SuppressIces>ICE03</SuppressIces>
     <!-- CLI 构建树（cmake 生成，Release 配置固定） -->
@@ -24,6 +27,17 @@
 
   <!-- 构建 MSI 前自动 publish GUI-WinUI 自包含部署，并复制 .xbf 文件（WinUI3 publish 已知问题） -->
   <Target Name="PublishGuiBeforeBuild" BeforeTargets="BeforeBuild">
+    <!-- XAML 产物全清：XamlCompiler 增量判定会在 XAML 改动后漏更 XamlTypeInfo.g.cs/xbf，
+         旧类型表配新 DLL 启动即 Cannot create instance of type HomeTabView（11-29 实测）。
+         删 TFM 与 RID 两处的 g.cs/xbf/pri，强制 Build/Publish 全量同源重建。 -->
+    <PropertyGroup>
+      <_GuiTfmObj>..\obj\x64\$(Configuration)\net10.0-windows10.0.19041.0</_GuiTfmObj>
+      <_GuiTfmBin>..\bin\x64\$(Configuration)\net10.0-windows10.0.19041.0</_GuiTfmBin>
+    </PropertyGroup>
+    <ItemGroup>
+      <_StaleXaml Include="$(_GuiTfmObj)\*.g.cs;$(_GuiTfmObj)\*.xbf;$(_GuiTfmObj)\win-x64\*.g.cs;$(_GuiTfmObj)\win-x64\*.xbf;$(_GuiTfmBin)\*.xbf;$(_GuiTfmBin)\resources.pri" />
+    </ItemGroup>
+    <Delete Files="@(_StaleXaml)" ContinueOnError="true" />
     <!-- 先普通 Build 刷新 win-x64 输出（含最新 .xbf）：WinUI3 自包含 Publish 不会把 .xbf 放进
          publish 目录，wixproj 需从 win-x64 普通 Build 输出 Copy；若只 Publish 不 Build，win-x64
          的 .xbf 会停在上次普通 Build，导致 MSI 装入旧 XAML（勾选框/可见性等修复丢失）。 -->
@@ -36,25 +50,33 @@
     <!-- .xbf 必须从「普通 Build」输出拷：SelfContained Publish 不产出 .xbf，而 win-x64\ 子目录
          里的 .xbf 是 RID 构建的陈旧中间产物（停在上次带 RID 的构建），拷它会把旧 XAML 装进 MSI——
          曾因新 DLL + 旧 XBF 元素编号错位，运行即 XamlUnhandledException/InvalidCastException。
-         普通 Build（Platform=x64，无 RID）的输出在 net8.0-windows10.0.19041.0\ 顶层，这才是最新 XAML。 -->
-    <Copy SourceFiles="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\App.xbf;..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\MainWindow.xbf;..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\TaskNotificationWindow.xbf"
-          DestinationFolder="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\win-x64\publish" />
+         普通 Build（Platform=x64，无 RID）的输出在 net10.0-windows10.0.19041.0\ 顶层，这才是最新 XAML。 -->
+    <!-- 全量拷所有 .xbf：原先硬编码 3 个（App/MainWindow/TaskNotificationWindow），漏掉
+         HomeTabView/VaultTabView/SettingsTabView/TerminalTabView，pri 里登记了却没装进 MSI，
+         启动加载 MainWindow 内嵌 HomeTabView 即 XamlParseException。通配符按实存目录取，
+         增删页面不再需要改这里。 -->
+    <ItemGroup>
+      <_GuiXbf Include="$(_GuiTfmBin)\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_GuiXbf)"
+          DestinationFolder="$(_GuiTfmBin)\win-x64\publish" />
     <!-- resources.pri 同理：增量 Publish 不会刷新 publish 目录里的旧 pri（XAML 资源表），
          旧 pri + 新 xbf 会让 XAML 元素解析错位，运行即 InvalidCastException。必须显式同步。 -->
-    <Copy SourceFiles="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\resources.pri"
-          DestinationFolder="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\win-x64\publish" />
+    <Copy SourceFiles="$(_GuiTfmBin)\resources.pri"
+          DestinationFolder="$(_GuiTfmBin)\win-x64\publish"
+          Condition="Exists('$(_GuiTfmBin)\resources.pri')" />
     <!-- Updater 由 Updater 工程独立产出（build_updater.ps1 已废弃），先构建再补拷进 publish -->
     <Exec Command="&quot;$(BuildHelper)&quot; &quot;$(VcVarsBat)&quot; &quot;$(CMakeExe)&quot; &quot;..\..\Updater\out\build\x64-Release&quot; Release"
           Condition="Exists('..\..\Updater\out\build\x64-Release\CMakeCache.txt')" />
     <Copy SourceFiles="..\..\Updater\out\build\x64-Release\bin\Updater.exe"
-          DestinationFolder="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\win-x64\publish"
+          DestinationFolder="..\bin\x64\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\publish"
           Condition="Exists('..\..\Updater\out\build\x64-Release\bin\Updater.exe')"
           SkipUnchangedFiles="true" />
     <!-- P1-3：剔除 .NET 自带的 createdump.exe。
          它可对同用户任意进程生成完整内存转储，会把口令/KEK/明文缓冲整体写盘；
          WER 排除（Product.wxs 的 WerExclusions）管不到手动调用，故直接从发布产物里删掉。
          应用本身不依赖它——它只是崩溃诊断工具。 -->
-    <Delete Files="..\bin\x64\$(Configuration)\net8.0-windows10.0.19041.0\win-x64\publish\createdump.exe"
+    <Delete Files="..\bin\x64\$(Configuration)\net10.0-windows10.0.19041.0\win-x64\publish\createdump.exe"
             ContinueOnError="true" />
   </Target>
 
@@ -146,6 +168,15 @@
              Text="[installer] 未找到 winfsp-x64.dll：安装包将不含 WinFSP 运行时，盘符挂载无法工作。请确认构建 FE-Mounter 时能找到 WinFSP SDK。" />
     <Warning Condition="!Exists('$(P_WinfspSys)')"
              Text="[installer] 未找到 winfsp-x64.sys（已查 CLI bin\、bin\Release\、Third Party\winfsp\）：安装包将不含 WinFSP 内核驱动，未预装 WinFSP 的干净机（如 Win11 22H2 样机）盘符挂载会失效。请确认 WinFSP SDK 完整（含 bin\winfsp-x64.sys），或将正版签名的 winfsp-x64.sys 放入 E:\FileEncryptor\Third Party\winfsp\ 后重新生成。" />
+  </Target>
+
+  <!-- AppFiles.wxs 由脚本从 publish 全量自动生成（挂在 StageCliAfterPublish 后，publish 目录此时定型）。
+       手工清单三次漏收酿祸：mscordaccore 版本漂移、System.Numerics.Vectors 缺失、本轮 123 个 BCL
+       程序集 + achievements 全部 21 文件 + pack.json（System.Reflection.Emit.dll 缺失致 CSWinRT
+       fallback 动态建委托失败，启动即 0xC000027B 闪退）。生成器排除 Product.wxs 已声明的
+       publish 相对 Source（主 exe/Updater/CLI/vdisk/FE-Mounter/winfsp 三件/launcher），防双装。 -->
+  <Target Name="GenAppFilesWxs" AfterTargets="StageCliAfterPublish">
+    <Exec Command="python &quot;$(MSBuildThisFileDirectory)..\..\scripts\_gen_winui_wxs.py&quot;" />
   </Target>
 
 </Project>

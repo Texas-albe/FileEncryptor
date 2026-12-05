@@ -9,7 +9,6 @@ internal static class ScreenSecurity
     public const string Key = "secure_screenshot";
     public static bool Enabled => Preferences.Default.Get(Key, true);
 
-    // 主窗口即时增删 FLAG_SECURE
     public static void Apply(global::Android.Views.Window? w)
     {
         if (w is null) return;

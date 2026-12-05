@@ -18,6 +18,7 @@ public class TaskSummaryInfo
     public int Done, Skip, Fail;
     public int ActionIndex = -1;
     public bool Success;
+    public bool Pqc;
     public string Title = "";
 }
 
@@ -28,15 +29,15 @@ public class MainViewModel : ObservableObject
     private string? _cliPath;
     private bool _zstdAvailable = true;
     private bool _aegisAvailable = true;
-    // AES-GCM 依赖 AES-NI：--features 缺
+    // AES-GCM 依赖 AES-NI：--features 缺 aesgcm=1 的旧 CLI 不认 -m aes-gcm
     private bool _aesGcmAvailable;
-    // 后量子能力
+    // 后量子能力：缺 pqc= 字段的旧 CLI 视为不支持（fail-closed，同 Qt 侧 m_pqcAvailable）
     private bool _pqcAvailable;
-    // 打包能力
+    // 打包能力：默认乐观，仅当 --features 里没有 pack=1（旧 CLI 不认 -p）才置 false
     private bool _packAvailable = true;
-    // 密钥包装能力
+    // 密钥包装能力：--features 缺 keywrap=1 的旧 CLI 不认 --wrap-key（fail-closed）
     private bool _keywrapAvailable;
-    // 加密盘能力
+    // 加密盘能力：--features 缺 vault=1 的旧 CLI 不认 --into-vault（fail-closed）
     private bool _vaultAvailable;
     private readonly Stopwatch _runTimer = new();
     private int _doneFiles, _skipFiles, _failFiles, _totalFiles;
@@ -47,12 +48,11 @@ public class MainViewModel : ObservableObject
     {
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _cli.Finished += OnFinished;
-        // 进度计数来源
+        // 进度计数来源（控制台模式下不触发）
         _cli.OutputLine += OnOutputLine;
         _cli.ConfirmPrompt += OnConfirmPrompt;
     }
 
-    // 输入
     public ObservableCollection<SelectablePath> InputPaths { get; } = new();
 
     // 选项
@@ -70,15 +70,15 @@ public class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(IsWrapKeyMode));
             OnPropertyChanged(nameof(IsUnwrapMode));
             OnPropertyChanged(nameof(PasswordNeedsConfirm));
+            OnPropertyChanged(nameof(PasswordIsSetting));
             RefreshCommandPreview();
         }
     }
 
     // 模式索引
     private int _modeIndex;
-    public int ModeIndex { get => _modeIndex; set { SetProperty(ref _modeIndex, value); OnPropertyChanged(nameof(IsAsymmetric)); RefreshCommandPreview(); } }
+    public int ModeIndex { get => _modeIndex; set { SetProperty(ref _modeIndex, value); OnPropertyChanged(nameof(IsAsymmetric)); OnPropertyChanged(nameof(PasswordIsSetting)); RefreshCommandPreview(); } }
 
-    // 非对称模式下文
     private int _fileCipherIndex;
     public int FileCipherIndex { get => _fileCipherIndex; set { SetProperty(ref _fileCipherIndex, value); RefreshCommandPreview(); } }
 
@@ -91,7 +91,6 @@ public class MainViewModel : ObservableObject
     public bool IsUnwrapMode => ActionIndex == 8;
     // 公钥路线没有 KEK
     public bool WrapUsesPublicKey => WrapAlgIndex == 2;
-    // 二次确认密码
     // 例外
     // 策略
     // 解密/解包维持只
@@ -102,7 +101,14 @@ public class MainViewModel : ObservableObject
         || ActionIndex == 5                   // 密钥派生
         || ActionIndex == 7;                  // 包装密钥
 
-    // 目标加密盘是否
+    // 新密码要走策略
+    public bool PasswordIsSetting =>
+        (IsEncryptMode && !IsAsymmetric)
+        || ActionIndex == 5
+        || ActionIndex == 7
+        || (!string.IsNullOrEmpty(IntoVault) && !VaultAlreadyInitialized);
+
+    // 目标加密盘是否已初始化：vault.meta 存在即视为已设过密码
     public bool VaultAlreadyInitialized
     {
         get
@@ -114,7 +120,7 @@ public class MainViewModel : ObservableObject
         }
     }
 
-    // 包装算法
+    // 包装算法：0=KWP 1=AES-KW 2=收件人公钥，与 WrapAlgCombo 索引对齐
     private int _wrapAlgIndex;
     public int WrapAlgIndex { get => _wrapAlgIndex; set { SetProperty(ref _wrapAlgIndex, value); OnPropertyChanged(nameof(WrapUsesPublicKey)); RefreshCommandPreview(); } }
 
@@ -124,7 +130,7 @@ public class MainViewModel : ObservableObject
     private string _wrapOutput = "";
     public string WrapOutput { get => _wrapOutput; set { SetProperty(ref _wrapOutput, value); RefreshCommandPreview(); } }
 
-    // 包装能力探测
+    // 包装能力探测：--features 缺 keywrap=1 的旧 CLI 会把 --wrap-key 当未知参数
     public bool KeywrapAvailable
     {
         get => _keywrapAvailable;
@@ -142,11 +148,11 @@ public class MainViewModel : ObservableObject
     private bool _force = true;
     public bool Force { get => _force; set { SetProperty(ref _force, value); RefreshCommandPreview(); } }
 
-    // 加密压缩包
+    // 加密压缩包：目录树 / 多文件打成单个 .ptd（--pack）
     private bool _pack;
     public bool Pack { get => _pack; set { SetProperty(ref _pack, value); RefreshCommandPreview(); } }
 
-    // 打包能力探测
+    // 打包能力探测：--features 缺 pack=1 的旧 CLI 会把 -p 当未知参数，这里自动关掉勾选框
     public bool PackAvailable
     {
         get => _packAvailable;
@@ -159,11 +165,11 @@ public class MainViewModel : ObservableObject
         }
     }
 
-    // 加密盘
+    // 加密盘：勾选后产物入该目录并登记进加密索引（CLI --into-vault）
     private string _intoVault = "";
-    public string IntoVault { get => _intoVault; set { SetProperty(ref _intoVault, value); OnPropertyChanged(nameof(PasswordNeedsConfirm)); RefreshCommandPreview(); } }
+    public string IntoVault { get => _intoVault; set { SetProperty(ref _intoVault, value); OnPropertyChanged(nameof(PasswordNeedsConfirm)); OnPropertyChanged(nameof(PasswordIsSetting)); RefreshCommandPreview(); } }
 
-    // 加密盘能力探测
+    // 加密盘能力探测完成（VaultAvailable 变化）后重算可见性，免得入加密盘选项要切模式才出现
     public bool VaultAvailable
     {
         get => _vaultAvailable;
@@ -176,7 +182,7 @@ public class MainViewModel : ObservableObject
         }
     }
 
-    // 可写挂载能力
+    // 可写挂载能力：vault_rw=1 才允许「可写挂载」
     private bool _vaultRwAvailable;
     public bool VaultRwAvailable
     {
@@ -189,7 +195,7 @@ public class MainViewModel : ObservableObject
         }
     }
 
-    // 分卷输出
+    // 分卷输出：默认不勾选；勾选后由 CliArgBuilder 下发 --split <size>
     private bool _split;
     public bool Split { get => _split; set { SetProperty(ref _split, value); RefreshCommandPreview(); } }
 
@@ -199,7 +205,7 @@ public class MainViewModel : ObservableObject
     private int _splitUnitIndex;
     public int SplitUnitIndex { get => _splitUnitIndex; set { SetProperty(ref _splitUnitIndex, value); RefreshCommandPreview(); } }
 
-    // 目录 + 删除类源处
+    // 目录 + 删除类源处置已由界面弹窗确认
     private bool _sourceDeleteOk;
     public bool SourceDeleteOk { get => _sourceDeleteOk; set => SetProperty(ref _sourceDeleteOk, value); }
 
@@ -260,11 +266,9 @@ public class MainViewModel : ObservableObject
     private bool _restoreName;
     public bool RestoreName { get => _restoreName; set { SetProperty(ref _restoreName, value); RefreshCommandPreview(); } }
 
-    // 状态
     private string _statusText = L10n.T("就绪");
     public string StatusText { get => _statusText; set => SetProperty(ref _statusText, value); }
 
-    // 记下键
     private string _statusKey = "就绪";
     private object?[] _statusArgs = Array.Empty<object?>();
     public void SetStatus(string key, params object?[] args)
@@ -350,13 +354,10 @@ public class MainViewModel : ObservableObject
         catch {  }
     }
 
-    // 运行
-    // 默认走 in-app 终端（重定向捕获），不弹独立控制台窗
     public bool UseSystemConsole { get; set; } = false;
 
     public void RunWithPassword(string password)
     {
-        // 与 Qt / 交互式一致
         StartCli(Encoding.UTF8.GetBytes(password), UseSystemConsole);
     }
 
@@ -401,11 +402,9 @@ public class MainViewModel : ObservableObject
             ConfirmFile = confirmFile,
         };
         req.ExtraEnv["FILEENCRYPTOR_CONFIRM_FILE"] = confirmFile;
-        // 批量开帧式进度
         if (opts.Action is CryptoAction.BatchEncrypt or CryptoAction.BatchDecrypt)
         {
             // 结构化 JSON 帧走 stderr
-            // stdout 旧块不输出
             req.ExtraEnv["FILEENCRYPTOR_PROGRESS_EVENTS"] = "1";
             req.ExtraEnv["FILEENCRYPTOR_PROGRESS_FRAME"] = "1";
             req.ExtraEnv["COLUMNS"] = "100";
@@ -459,7 +458,6 @@ public class MainViewModel : ObservableObject
             RestoreName = RestoreName,
             Pqc = Pqc,
             Watermark = Watermark,
-            // 私钥明文不落盘
             WatermarkKey = CliArgBuilder.IsPrivateKeyMaterial(WatermarkKey) ? "<protected>" : (WatermarkKey ?? ""),
             Pack = opts.Pack,
             IntoVault = opts.IntoVault ?? "",
@@ -477,7 +475,6 @@ public class MainViewModel : ObservableObject
         else StartCli(Array.Empty<byte>(), UseSystemConsole);
     }
 
-    // 对称模式且未指
     private bool NeedsPassword()
     {
         // 公钥路线没有 KEK
@@ -489,13 +486,13 @@ public class MainViewModel : ObservableObject
 
     public event Action? PasswordRequested;
 
-    // CLI 请求确认
+    // CLI 请求确认：text 为完整问题（已含 y/N 提示）
     public event Action<string>? ConfirmPromptRequested;
 
     private void OnConfirmPrompt(string text)
         => _dispatcher.TryEnqueue(() => ConfirmPromptRequested?.Invoke(text));
 
-    // 回答 CLI
+    // 回答 CLI 的 y/n 询问
     public void AnswerConfirm(bool yes) => _cli.AnswerConfirm(yes);
     public event Action<string>? TaskCompleted;
     public event Action<TaskSummaryInfo>? TaskSummary;
@@ -507,7 +504,6 @@ public class MainViewModel : ObservableObject
 
     private void OnOutputLine(string text)
     {
-        // 仅解析进度计数
         _dispatcher.TryEnqueue(() => ParseProgress(text));
     }
     private void OnFinished(CommandResult result)
@@ -518,7 +514,7 @@ public class MainViewModel : ObservableObject
             IsRunning = false;
             if (result.WasCancelled) SetStatus("已取消");
             else if (result.ExitCode == 0) SetStatus("完成");
-            else SetStatus("失败（退出码 {0}）", result.ExitCode);
+            else SetStatus("{0}", ExitCodeText.Describe(result.ExitCode));
 
             if (_currentTask != null)
             {
@@ -526,7 +522,9 @@ public class MainViewModel : ObservableObject
                 _currentTask.DurationMs = _runTimer.ElapsedMilliseconds;
                 _currentTask.ExitCode = result.ExitCode;
                 _currentTask.Cancelled = result.WasCancelled;
-                _currentTask.Status = result.WasCancelled ? "cancelled" : (result.ExitCode == 0 ? "success" : "failed");
+                _currentTask.Status = result.WasCancelled ? "cancelled"
+                    : (result.ExitCode == 0 ? "success"
+                    : (ExitCodeText.IsPartial(result.ExitCode) ? "partial" : "failed"));
                 _currentTask.FilesDone = _cli.FilesDone;
                 _currentTask.TotalBytes = _cli.TotalBytes > 0 ? _cli.TotalBytes : _currentTask.TotalBytes;
                 TaskHistoryService.Append(_currentTask, out _);
@@ -538,13 +536,14 @@ public class MainViewModel : ObservableObject
             {
                 Title = result.WasCancelled
                     ? L10n.T("任务已取消")
-                    : (result.ExitCode == 0 ? L10n.T("操作完成") : L10n.F("任务已结束（退出码 {0}）", result.ExitCode)),
+                    : (result.ExitCode == 0 ? L10n.T("操作完成") : ExitCodeText.Describe(result.ExitCode)),
                 Duration = EtaEstimatorService.FormatDuration(_runTimer.ElapsedMilliseconds),
                 Done = _cli.FilesDone,
                 Skip = _cli.FilesSkip,
                 Fail = _cli.FilesFail,
                 ActionIndex = ActionIndex,
                 Success = !result.WasCancelled && result.ExitCode == 0,
+                Pqc = Pqc,
             };
             long totalBytes = _cli.TotalBytes > 0 ? _cli.TotalBytes : (_currentTask?.TotalBytes ?? 0);
             if (totalBytes > 0 && _runTimer.ElapsedMilliseconds > 0)
@@ -553,7 +552,7 @@ public class MainViewModel : ObservableObject
                 summary.AvgSpeed = EtaEstimatorService.FormatRate(bps);
             }
             else summary.AvgSpeed = "-";
-            // 加密后大小后台
+            // 加密后大小后台统计
             summary.EncryptedSize = "-";
 
             TaskCompleted?.Invoke(StatusText);
@@ -564,7 +563,7 @@ public class MainViewModel : ObservableObject
                 string sizeText = "-";
                 try
                 {
-                    // 入加密盘模式 OutputDir
+                    // 入加密盘模式 OutputDir 为空，改用 IntoVault 根目录统计盘内密文体积
                     if (string.IsNullOrEmpty(outDir)) outDir = IntoVault;
                     if (!string.IsNullOrEmpty(outDir) && Directory.Exists(outDir))
                     {
@@ -597,8 +596,6 @@ public class MainViewModel : ObservableObject
         UpdateProgressLabel();
     }
 
-    // 批量帧尾 FILES 行
-    // UI 线程内直接调
     public void ApplyFrameStatus(string line)
     {
         var m = System.Text.RegularExpressions.Regex.Match(line,
@@ -615,9 +612,14 @@ public class MainViewModel : ObservableObject
     {
         ProgressLabel = L10n.F("当前：{0} | 完成 {1} | 跳过 {2} | 失败 {3} / 共 {4}",
             _currentFile, _doneFiles, _skipFiles, _failFiles, _totalFiles);
+        OnPropertyChanged(nameof(ProgressDone));
+        OnPropertyChanged(nameof(ProgressTotal));
     }
 
-    // 切换语言后刷新
+    // 进度浮层用的计数
+    public int ProgressDone => _doneFiles;
+    public int ProgressTotal => _totalFiles;
+
     public void RefreshRuntimeTexts()
     {
         StatusText = L10n.F(_statusKey, _statusArgs);
@@ -648,7 +650,6 @@ public class MainViewModel : ObservableObject
             4 => CryptoMode.Asymmetric,
             _ => CryptoMode.XChaCha20
         };
-        // 非对称模式
         var fileMode = FileCipherIndex switch
         {
             1 => CryptoMode.Aegis256,
@@ -697,7 +698,6 @@ public class MainViewModel : ObservableObject
     {
         var opts = CollectOptions();
         var args = CliArgBuilder.BuildArguments(opts);
-        // 预览只拼参数
         if (opts.WatermarkTempKeyPath != null)
         {
             try { File.Delete(opts.WatermarkTempKeyPath); } catch { }
@@ -715,7 +715,6 @@ public class MainViewModel : ObservableObject
         {
             CommandPreview = "\"" + _cliPath + "\"" + (string.IsNullOrEmpty(argStr) ? "" : " " + argStr);
         }
-        // 预览写入独立区
     }
 
     public void AddInputPaths(IEnumerable<string> paths)
@@ -730,7 +729,6 @@ public class MainViewModel : ObservableObject
                 sp.PropertyChanged += OnInputSelectionChanged;
                 InputPaths.Add(sp);
             }
-            // 单文件加目录转
             if (Directory.Exists(path))
             {
                 if (ActionIndex == 0) ActionIndex = 2;
@@ -740,7 +738,6 @@ public class MainViewModel : ObservableObject
         RefreshCommandPreview();
     }
 
-    // 列表项勾选状态
     private void OnInputSelectionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SelectablePath.IsSelected))

@@ -1,5 +1,4 @@
-// 执行期占用栏
-// RAM 走 ActivityManager，失败回退 /
+// RAM 走 ActivityManager，失败就回退到 /proc/meminfo
 // 用 System.Threading.Timer
 #pragma warning disable CA1416 // Android 平台 API
 using System.IO;
@@ -129,7 +128,7 @@ public partial class ResourceBar : ContentView
             CultureInfo.InvariantCulture, out double v) ? v : 0;
     }
 
-    // comm 可能含空格/括号
+    // comm 可能含空格或括号
     private static double SelfCpuTicks()
     {
         string? line = ReadFirstLine("/proc/self/stat");
@@ -143,8 +142,7 @@ public partial class ResourceBar : ContentView
         return u + s;
     }
 
-    // RAM
-    // 都失败才显示「—」
+    // RAM 走 ActivityManager，失败回退
     private string SampleRam()
     {
         try
@@ -206,7 +204,7 @@ public partial class ResourceBar : ContentView
         catch { return System.Array.Empty<string>(); }
     }
 
-    // meminfo 数值单位
+    // meminfo 的数值单位
     private static ulong Kb(string line)
     {
         var sp = line.Split((char[])null!, StringSplitOptions.RemoveEmptyEntries);

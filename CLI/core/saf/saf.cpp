@@ -1,4 +1,4 @@
-// SAF 公共实现
+// SAF 公共实现：错误文本 / 路径工具 / URI 解析 / 编码 / 后端工厂
 #include "saf.hpp"
 #include "saf_archive.hpp"
 #include "saf_vault.hpp"
@@ -101,7 +101,6 @@ SafStatus saf_open_backend_with_password(const std::string& uri,
     return saf_open_vault_vdisk(rest, passphrase, opt, out);
 }
 
-// 编码转换
 #ifdef _WIN32
 std::wstring saf_utf8_to_wide(const std::string& s) {
     if (s.empty()) return std::wstring();

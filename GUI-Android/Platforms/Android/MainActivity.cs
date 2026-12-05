@@ -12,7 +12,7 @@ using System.Threading;
 
 namespace FileEncryptorMobile;
 
-[Activity(Name = "com.yaoyingluo.fileencryptor.MainActivity", Theme = "@style/Maui.SplashTheme", MainLauncher = true, LaunchMode = LaunchMode.SingleTop, Exported = true, SupportsPictureInPicture = true, ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
+[Activity(Name = "com.yaoyingluo.fileencryptor.MainActivity", Theme = "@style/Maui.SplashTheme", MainLauncher = true, LaunchMode = LaunchMode.SingleTask, Exported = true, SupportsPictureInPicture = true, ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
 [IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "*/*")]
 [IntentFilter(new[] { Intent.ActionSendMultiple }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "*/*")]
 [IntentFilter(new[] { Intent.ActionView }, Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable }, DataMimeType = "application/octet-stream")]
@@ -40,9 +40,9 @@ public class MainActivity : MauiAppCompatActivity
     // 调用方
     public static void NoteExternalLaunch() => Interlocked.Increment(ref s_externalHolds);
 
-    // 归还一张预留票
-    // 票若不归
-    // 重复调用安全
+    // 归还一张预留票，计数减一
+    // 票若已经归零就当没有
+    // 重复调用也安全，多调几次也没事
     public static void ReleaseExternalLaunch()
     {
         int cur;
@@ -57,7 +57,7 @@ public class MainActivity : MauiAppCompatActivity
     // 取并清空持锁
     private static bool ConsumeExternalHold() => Interlocked.Exchange(ref s_externalHolds, 0) > 0;
 
-    // 挂起期间未回
+    // 挂起期间没回来的话，下一轮再锁
     private void ScheduleDeferredLock()
     {
         Volatile.Write(ref s_deferLock, 1);
@@ -79,9 +79,7 @@ public class MainActivity : MauiAppCompatActivity
         // 默认开启
         ScreenSecurity.Apply(Window);
         BuildMask();
-        // 冷启动不走这两
-        // 清理丢后台线程
-        // 通知权限
+        // 冷启动这两步都别同步做：清理丢后台线程，通知权限等首帧
         _ = Task.Run(CacheJanitor.PurgeSensitive);
         Window?.DecorView?.Post(() => EnsureNotificationPermission(this));
         CaptureShareIntent(Intent);
@@ -92,8 +90,7 @@ public class MainActivity : MauiAppCompatActivity
     // 会误
     private static bool s_notifAsking;
 
-    // 首帧
-    // 不用「装机周期只
+    // 首帧弹一次通知权限，装机周期内只问一次
     public static void EnsureNotificationPermission(Activity? act = null)
     {
         act ??= global::Microsoft.Maui.ApplicationModel.Platform.CurrentActivity as Activity;
@@ -237,7 +234,7 @@ public class MainActivity : MauiAppCompatActivity
         if (AppLockEnabled())
         {
             if (_bgPaused) { _bgPaused = false; RequestUnlock(); }
-            // 其余情况保持遮
+            // 其余情况：不是切后台回来的，遮罩继续盖着
             RaiseResumed();
             return;
         }
@@ -360,7 +357,7 @@ public class MainActivity : MauiAppCompatActivity
             }
             if (uris.Count == 0) return;
             ShareInbox.Add(uris);
-            // 热启动直接切到
+            // 热启动直接切到分享目标页
             if (Microsoft.Maui.Controls.Shell.Current is not null)
                 Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(async () =>
                 {

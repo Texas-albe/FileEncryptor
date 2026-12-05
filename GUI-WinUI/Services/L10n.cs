@@ -2,8 +2,7 @@
 using System.Globalization;
 
 namespace FileEncryptorGUI.Services;
-
-// 轻量多语言字典
+// En
 public static class L10n
 {
     public const string Zh = "zh";
@@ -118,7 +117,6 @@ public static class L10n
         ["不支持使用盘符"] = "Drive letters are not supported",
         ["「入加密盘」需要填写加密盘的存储目录，而不是挂载盘符。\n\n盘符（如 Z:）只是加密盘挂载后的访问视图，数据并不存放在那里。请填写数据实际所在的目录，例如 D:\\Vault。"] =
             "For \"Put into vault\", enter the vault's storage folder, not a mounted drive letter.\n\nA drive letter (such as Z:) is only a view of the mounted vault — the data is not stored there. Enter the folder that actually holds the data, for example D:\\Vault.",
-        // 加密盘菜单
         ["新建加密盘..."] = "Create a vault...",
         ["新建加密盘"] = "Create a vault",
         ["查看盘内文件..."] = "View vault files...",
@@ -145,10 +143,9 @@ public static class L10n
         ["可写挂载（需 vault_rw）"] = "Writable mount (needs vault_rw)",
         ["锁定"] = "Lock",
         ["解锁加密盘"] = "Unlock the vault",
-        // 已挂载加密盘列
+        // 已挂载加密盘列表 / 锁定访问提示
         ["已挂载加密盘"] = "Mounted vaults",
         ["已挂载的加密盘..."] = "Mounted vaults...",
-        // P1-1 加密盘管理页 + P2-1 设
         ["加密盘管理"] = "Vault management",
         // 标签页标题
         ["主页"] = "Home",
@@ -168,7 +165,7 @@ public static class L10n
         ["共 {0} 个加密盘：已解锁 {1}，已锁定 {2}，未挂载 {3}"] = "{0} vaults total: {1} unlocked, {2} locked, {3} not mounted",
         ["尚未注册任何加密盘。可先用「新建加密盘」创建，或用「挂载为磁盘」登记已有盘。"] = "No vault registered yet. Create one with \"New vault\", or register an existing one with \"Mount as disk\".",
         ["无法获取加密盘状态，请确认挂载组件可用。"] = "Cannot read vault status. Check that the mount component is available.",
-        // P2 调试检测
+        // 调试检测
         ["检测到调试器"] = "Debugger detected",
         ["检测到有调试器附加到本程序。若非你本人操作，请立即退出并检查系统安全；程序功能不受影响。"] = "A debugger is attached to this program. If this was not you, exit now and check your system's security. Program functionality is unaffected.",
         ["无法启用本机免密，系统加密服务不可用。"] = "Cannot enable password-free unlock on this device: the system encryption service is unavailable.",
@@ -187,7 +184,6 @@ public static class L10n
         ["加密盘已锁定"] = "Vault locked",
         ["该加密盘已锁定，点击「解锁」按钮。"] = "This vault is locked. Click Unlock to enter the password.",
         ["加密盘 {0} 已锁定，点击「解锁」按钮。"] = "Vault {0} is locked. Click Unlock to enter the password.",
-        // 卸载磁盘 / 格式化
         ["卸载磁盘..."] = "Unmount the drive...",
         ["卸载磁盘"] = "Unmount the drive",
         ["卸载"] = "Unmount",
@@ -240,6 +236,8 @@ public static class L10n
         ["还原完整原始文件名（批量解密，较慢）"] = "Restore full original file names (batch decrypt, slower)",
         ["命令预览"] = "Command preview",
         ["任务历史..."] = "Task history...",
+        ["正在处理..."] = "Working...",
+        ["已完成 {0} / {1}"] = "Done {0} / {1}",
         // MainWindow
         ["[添加文件] 错误：{0}"] = "[Add files] error: {0}",
         ["[添加目录] 错误：{0}"] = "[Add folder] error: {0}",
@@ -308,7 +306,6 @@ public static class L10n
         ["更新失败（退出码 "] = "Update failed (exit code ",
         ["）。可前往 GitHub 手动下载。"] = "). You can also download it from GitHub manually.",
         ["更新出错："] = "Update error: ",
-        // 鸣谢 / README 摘要
         ["感谢以下贡献者的付出："] = "Thanks to these contributors:",
         ["个人主页"] = "Homepage",
         ["代码开发"] = "Development",
@@ -338,11 +335,9 @@ public static class L10n
         ["许可证：AGPLv3（GNU Affero General Public License v3.0）"] = "License: AGPLv3 (GNU Affero General Public License v3.0)",
         ["本窗口为 README 摘要，完整文档请见项目根目录 README.md"] = "This is a README summary; see README.md in the project root for full documentation",
         ["README 摘要"] = "README summary",
-        // 任务回填 / CLI 检测状
         ["已恢复任务：{0}"] = "Task restored: {0}",
         ["已检测到 CLI：{0}"] = "CLI detected: {0}",
         ["未检测到 FileEncryptor CLI"] = "FileEncryptor CLI not detected",
-        // 运行时状态
         ["就绪"] = "Ready",
         ["正在运行"] = "Running...",
         ["已取消"] = "Cancelled",
@@ -379,9 +374,8 @@ public static class L10n
         ["保存"] = "Save",
         ["自定义背景图"] = "Custom background image",
         ["图片路径"] = "Image path",
-        ["背景图片路径（留空使用亚克力效果）"] = "Background image path (leave empty for acrylic)",
+        ["背景图片路径"] = "Background image path",
         ["清除背景"] = "Clear background",
-        ["支持 PNG / JPG / BMP / WebP 格式。"] = "PNG / JPG / BMP / WebP formats are supported.",
         // TaskHistoryService 动作标签
         ["密码派生密钥对"] = "Derive keypair from password",
         // NationalDayTheme
@@ -404,10 +398,8 @@ public static class L10n
             "Password too weak: please avoid repeated characters.",
         // CliArgBuilder
         ["  # 密钥经 stdin 管道注入"] = "  # key injected via stdin pipe",
-        // 语言切换提示
         ["语言 / Language"] = "Language",
         ["语言已切换，界面已立即刷新。\nLanguage switched; the UI has been refreshed."] = "Language switched; the UI has been refreshed.",
-        // 更新检查
         ["网络连接不可用，请检查网络后重试。"] = "Network unreachable; check your connection and retry.",
         ["无法解析服务器地址，请检查网络后重试。"] = "Could not resolve the server; check your connection and retry.",
         ["检查更新超时，请稍后再试。"] = "The update check timed out. Please try again later.",
@@ -468,14 +460,12 @@ public static class L10n
         ["任务历史保存完整路径"] = "Store full paths in task history",
         ["开启后任务历史会记录完整文件路径（便于双击回放）；关闭则只记录文件名，不把「保护了哪些文件」明文留在磁盘上。"] =
             "When enabled, task history stores full file paths (enables double-click replay). When disabled only file names are kept, so which files you protected is never written to disk in plaintext.",
-        // 本机免密
         ["本机免密（今后在本机解锁此盘不再输密码）"] =
             "No password here (unlocking this vault on this device no longer needs a password)",
         ["已启用本机免密：今后在本机解锁此盘无需输入密码。"] =
             "Password-free unlock enabled: unlocking this vault on this device no longer needs a password.",
         ["已关闭本机免密：此盘今后需输入密码解锁。"] =
             "Password-free unlock disabled: unlocking this vault requires the password again.",
-        // 暂时不锁定
         ["暂不锁"] = "Suspend lock",
         ["暂时不锁定"] = "Suspend auto-lock",
         ["暂停自动锁的时长："] = "Duration to suspend auto-lock:",
@@ -491,13 +481,64 @@ public static class L10n
         ["已暂停自动锁（{0} 秒后恢复）"] = "Auto-lock suspended ({0}s remaining)",
         ["{0} 分钟"] = "{0} min",
         ["操作失败："] = "Operation failed: ",
-    };
+                ["新手教程"] = "Quick start",
+        ["新手教程..."] = "Quick start...",
+        ["欢迎"] = "Welcome",
+        ["第一步：加文件"] = "Step 1: add files",
+        ["口令与密钥"] = "Passwords and keys",
+        ["加密库"] = "Encrypted vault",
+        ["安全习惯"] = "Safe habits",
+        ["加解密都在本机完成，密钥不会离开设备。\n口令一旦遗失无法找回，请提前保存。\n本教程可在设置页的「新手教程...」再次打开。"] = "All encryption runs on this device; keys never leave it.\nA lost password cannot be recovered, so keep it somewhere safe.\nReopen this guide any time from Quick start in Settings.",
+        ["将要处理的文件或目录加入列表。\n选择「加密」或「解密」，再点击「运行」。\n批量处理与预览在同一行。"] = "Add the files or folders you want to process.\nChoose Encrypt or Decrypt, then click Run.\nBatch processing and preview are on the same row.",
+        ["密钥可以由口令派生，也可以使用现成的密钥文件。\n勾选 PQC 即启用后量子混合封装。\n恢复因子请离线保存，遗失后文件将无法解密。"] = "Keys can be derived from your password, or loaded from a key file.\nEnable PQC for post-quantum hybrid wrapping.\nStore the recovery factor offline; without it the files cannot be decrypted.",
+        ["加密库可以挂载为虚拟磁盘。\n在标签栏「+」菜单的「加密盘管理」里初始化、挂载并解锁。\n删除的文件会先进回收站，不会直接抹掉。"] = "A vault can be mounted as a virtual drive.\nInitialize, mount and unlock it from Vault manager in the + menu on the tab bar.\nDeleted files go to the recycle bin instead of being erased outright.",
+        ["离开前锁定加密库，空闲时也会自动锁定。\n「校验审计...」可以查看日志是否被改动。\n成就记录可在设置中随时查看。"] = "Lock the vault before you leave; idle vaults lock themselves.\nVerify audit log... shows whether the log has been altered.\nAchievements can be reviewed any time in Settings.",
+        ["上一页"] = "Previous",
+        ["下一页"] = "Next",
+        ["跳过"] = "Skip",
+        ["开始使用"] = "Get started",
+        ["第 {0} / {1} 页"] = "Page {0} of {1}",
+            ["音乐资源缺失"] = "Music assets missing",
+        ["还没有放入音乐"] = "No music added yet",
+        ["下一曲"] = "Next track",
+        ["暂停"] = "Pause",
+        ["播放"] = "Play",
+        ["单曲循环"] = "Repeat one",
+        ["随机播放"] = "Shuffle",
+            ["未选择文件夹"] = "No folder selected",
+        // CLI 退出码
+        ["成功。"] = "Succeeded.",
+        ["失败（退出码 {0}）。"] = "Failed (exit code {0}).",
+        ["参数或用法有误（退出码 {0}）。"] = "Bad arguments or usage (exit code {0}).",
+        ["口令或密钥不对（退出码 {0}），密文也可能被改过。"] = "Wrong password or key (exit code {0}); the ciphertext may also be tampered with.",
+        ["文件读写失败（退出码 {0}），查一下路径、权限和磁盘空间。"] = "File I/O failed (exit code {0}); check the path, permissions and free space.",
+        ["部分成功（退出码 {0}），有一部分文件没处理成。"] = "Partially done (exit code {0}); some files were not processed.",
+        ["操作被中止（退出码 {0}）。"] = "Cancelled (exit code {0}).",
+        // 设置页 分组标题与说明小字
+        ["外观"] = "Appearance",
+        ["切换后立即生效。默认跟随系统。"] = "Takes effect immediately. Follows the system by default.",
+        ["应用"] = "Apply",
+        ["材质"] = "Material",
+        ["浓度"] = "Concentration",
+        ["支持的格式：PNG / JPG / BMP / WebP。"] = "Supported formats: PNG / JPG / BMP / WebP.",
+        ["安全"] = "Security",
+        ["校验审计日志"] = "Verify audit log",
+        ["校验审计日志，检查日志是否被改动。"] = "Verifies the audit log and reports whether it has been altered.",
+        ["校验审计..."] = "Verify audit log...",
+        ["成就"] = "Achievements",
+        ["完成日常操作即可解锁成就，进度保存在本机。"] = "Unlock achievements by doing everyday tasks; progress is stored locally.",
+        ["成就面板..."] = "Achievements panel...",
+        ["本地文件加密工具，数据与密钥均保存在本机，不会上传。"] = "A local file encryption tool: your data and keys stay on this device and are never uploaded.",
+        ["© 瑶璎珞。软件按现状提供，请自行妥善保存恢复密钥。"] = "© Yaoyingluo. Provided as is; keep a separate copy of your recovery key.",
+        ["诊断"] = "Diagnostics",
+        ["未找到 CLI 程序时，可在此重新检测或修改配置。"] = "If the CLI program is missing, re-detect it or edit its configuration here.",
+        ["作者的小巧思"] = "A little something from the author",
+};
 
-    // 俄文译文
+    // Ru
     private static readonly Dictionary<string, string> RuMap = new()
     {
         ["编辑"] = "Правка",
-        // P1-1 加密盘管理页 + P2-1 设
         ["加密盘管理"] = "Управление хранилищами",
         ["已挂载加密盘"] = "Подключённые хранилища",
         ["已挂载的加密盘..."] = "Подключённые хранилища...",
@@ -515,7 +556,7 @@ public static class L10n
         ["挂载"] = "Подключить",
         ["本机免密"] = "Без пароля",
         ["未挂载"] = "Не подключено",
-        // P2 调试检测
+        // 调试检测
         ["检测到调试器"] = "Обнаружен отладчик",
         ["检测到有调试器附加到本程序。若非你本人操作，请立即退出并检查系统安全；程序功能不受影响。"] = "К программе подключён отладчик. Если это не вы, немедленно выйдите и проверьте безопасность системы. Функции программы не затрагиваются.",
         ["已解锁（{0} 秒后自动锁）"] = "Разблокировано (автоблокировка через {0} с)",
@@ -629,7 +670,6 @@ public static class L10n
         ["不支持使用盘符"] = "Буквы дисков не поддерживаются",
         ["「入加密盘」需要填写加密盘的存储目录，而不是挂载盘符。\n\n盘符（如 Z:）只是加密盘挂载后的访问视图，数据并不存放在那里。请填写数据实际所在的目录，例如 D:\\Vault。"] =
             "Для «Поместить в хранилище» укажите папку хранения хранилища, а не букву подключённого диска.\n\nБуква диска (например, Z:) — лишь представление подключённого хранилища; данные там не хранятся. Укажите папку, где данные находятся на самом деле, например D:\\Vault.",
-        // 加密盘菜单
         ["新建加密盘..."] = "Создать хранилище…",
         ["新建加密盘"] = "Создать хранилище",
         ["查看盘内文件..."] = "Файлы в хранилище…",
@@ -657,7 +697,6 @@ public static class L10n
         ["锁定"] = "Заблокировать",
         ["解锁"] = "Разблокировать",
         ["解锁加密盘"] = "Разблокировать хранилище",
-        // 卸载磁盘 / 格式化
         ["卸载磁盘..."] = "Размонтировать диск…",
         ["卸载磁盘"] = "Размонтировать диск",
         ["卸载"] = "Размонтировать",
@@ -710,6 +749,8 @@ public static class L10n
         ["还原完整原始文件名（批量解密，较慢）"] = "Восстановить полные исходные имена файлов (пакетная расшифровка, медленнее)",
         ["命令预览"] = "Предпросмотр команды",
         ["任务历史..."] = "История задач…",
+        ["正在处理..."] = "Выполняется…",
+        ["已完成 {0} / {1}"] = "Готово {0} / {1}",
         ["[添加文件] 错误：{0}"] = "[Добавление файлов] ошибка: {0}",
         ["[添加目录] 错误：{0}"] = "[Добавление каталога] ошибка: {0}",
         ["[输出目录] 错误：{0}"] = "[Каталог вывода] ошибка: {0}",
@@ -825,9 +866,8 @@ public static class L10n
         ["保存"] = "Сохранить",
         ["自定义背景图"] = "Своя фоновая картинка",
         ["图片路径"] = "Путь к изображению",
-        ["背景图片路径（留空使用亚克力效果）"] = "Путь к фоновому изображению (пусто = акрил)",
+        ["背景图片路径"] = "Путь к фоновому изображению",
         ["清除背景"] = "Очистить фон",
-        ["支持 PNG / JPG / BMP / WebP 格式。"] = "Поддерживаются форматы PNG / JPG / BMP / WebP.",
         ["密码派生密钥对"] = "Производная пара ключей от пароля",
         ["祝祖国{0}岁生日快乐！永远繁荣昌盛！"] = "С днём рождения {0} Китайской Народной Республики! Пусть она всегда процветает!",
         ["未输入"] = "Не введён",
@@ -846,7 +886,6 @@ public static class L10n
         ["  # 密钥经 stdin 管道注入"] = "  # ключ введён через канал stdin",
         ["语言 / Language"] = "Язык",
         ["语言已切换，界面已立即刷新。\nLanguage switched; the UI has been refreshed."] = "Язык переключён; интерфейс обновлён.",
-        // 更新检查
         ["网络连接不可用，请检查网络后重试。"] = "Сеть недоступна; проверьте подключение и повторите.",
         ["无法解析服务器地址，请检查网络后重试。"] = "Не удалось разрешить адрес сервера; проверьте подключение и повторите.",
         ["检查更新超时，请稍后再试。"] = "Проверка обновлений превысила таймаут. Попробуйте позже.",
@@ -907,14 +946,12 @@ public static class L10n
         ["任务历史保存完整路径"] = "Сохранять полные пути в истории",
         ["开启后任务历史会记录完整文件路径（便于双击回放）；关闭则只记录文件名，不把「保护了哪些文件」明文留在磁盘上。"] =
             "Если включено, история задач хранит полные пути (доступно воспроизведение двойным щелчком). Если выключено, сохраняются только имена файлов, и какие файлы вы защищали не остаётся на диске в открытом виде.",
-        // 本机免密
         ["本机免密（今后在本机解锁此盘不再输密码）"] =
             "Без пароля (разблокировка этого хранилища на данном устройстве больше не требует пароля)",
         ["已启用本机免密：今后在本机解锁此盘无需输入密码。"] =
             "Разблокировка без пароля включена: это хранилище больше не требует пароля на данном устройстве.",
         ["已关闭本机免密：此盘今后需输入密码解锁。"] =
             "Разблокировка без пароля отключена: для разблокировки снова потребуется пароль.",
-        // 暂时不锁定
         ["暂不锁"] = "Приост. блок.",
         ["暂时不锁定"] = "Приост. автоблок.",
         ["暂停自动锁的时长："] = "Срок приост. автоблок.:",
@@ -930,15 +967,66 @@ public static class L10n
         ["已暂停自动锁（{0} 秒后恢复）"] = "Автоблок. приостановлен (осталось {0} с)",
         ["{0} 分钟"] = "{0} мин",
         ["操作失败："] = "Ошибка: ",
-    };
+                ["新手教程"] = "Краткое руководство",
+        ["新手教程..."] = "Краткое руководство...",
+        ["欢迎"] = "Добро пожаловать",
+        ["第一步：加文件"] = "Шаг 1: добавьте файлы",
+        ["口令与密钥"] = "Пароли и ключи",
+        ["加密库"] = "Зашифрованное хранилище",
+        ["安全习惯"] = "Безопасные привычки",
+        ["加解密都在本机完成，密钥不会离开设备。\n口令一旦遗失无法找回，请提前保存。\n本教程可在设置页的「新手教程...」再次打开。"] = "Всё шифрование выполняется на устройстве, ключи никуда не передаются.\nУтраченный пароль восстановить нельзя, сохраните его заранее.\nЭто руководство можно открыть в любой момент: «Краткое руководство...» в настройках.",
+        ["将要处理的文件或目录加入列表。\n选择「加密」或「解密」，再点击「运行」。\n批量处理与预览在同一行。"] = "Добавьте нужные файлы или папки в список.\nВыберите «Шифрование» или «Расшифрование», затем нажмите «Запустить».\nПакетная обработка и предпросмотр находятся в той же строке.",
+        ["密钥可以由口令派生，也可以使用现成的密钥文件。\n勾选 PQC 即启用后量子混合封装。\n恢复因子请离线保存，遗失后文件将无法解密。"] = "Ключ можно получить из пароля или взять из готового файла ключа.\nВключите PQC — это постквантовая гибридная обёртка.\nФактор восстановления храните офлайн: без него файлы не расшифровать.",
+        ["加密库可以挂载为虚拟磁盘。\n在标签栏「+」菜单的「加密盘管理」里初始化、挂载并解锁。\n删除的文件会先进回收站，不会直接抹掉。"] = "Хранилище можно подключить как виртуальный диск.\nИнициализируйте, подключите и разблокируйте его в разделе «Управление хранилищем» из меню «+» на панели вкладок.\nУдалённые файлы попадают в корзину, а не стираются сразу.",
+        ["离开前锁定加密库，空闲时也会自动锁定。\n「校验审计...」可以查看日志是否被改动。\n成就记录可在设置中随时查看。"] = "Перед уходом заблокируйте хранилище, при простое оно блокируется само.\n«Проверить журнал аудита...» показывает, меняли ли журнал.\nДостижения можно посмотреть в настройках.",
+        ["上一页"] = "Назад",
+        ["下一页"] = "Далее",
+        ["跳过"] = "Пропустить",
+        ["开始使用"] = "Начать",
+        ["第 {0} / {1} 页"] = "Страница {0} из {1}",
+            ["音乐资源缺失"] = "Музыкальные файлы отсутствуют",
+        ["还没有放入音乐"] = "Музыка ещё не добавлена",
+        ["下一曲"] = "Следующий трек",
+        ["暂停"] = "Пауза",
+        ["播放"] = "Играть",
+        ["单曲循环"] = "Повтор трека",
+        ["随机播放"] = "Перемешать",
+            ["未选择文件夹"] = "Папка не выбрана",
+        // CLI 退出码
+        ["成功。"] = "Готово.",
+        ["失败（退出码 {0}）。"] = "Ошибка (код выхода {0}).",
+        ["参数或用法有误（退出码 {0}）。"] = "Неверные аргументы (код выхода {0}).",
+        ["口令或密钥不对（退出码 {0}），密文也可能被改过。"] = "Неверный пароль или ключ (код выхода {0}); шифротекст мог быть изменён.",
+        ["文件读写失败（退出码 {0}），查一下路径、权限和磁盘空间。"] = "Ошибка ввода-вывода (код выхода {0}); проверьте путь, права и свободное место.",
+        ["部分成功（退出码 {0}），有一部分文件没处理成。"] = "Частично выполнено (код выхода {0}); часть файлов не обработана.",
+        ["操作被中止（退出码 {0}）。"] = "Операция отменена (код выхода {0}).",
+        // 设置页 分组标题与说明小字
+        ["外观"] = "Внешний вид",
+        ["切换后立即生效。默认跟随系统。"] = "Изменения применяются сразу. По умолчанию — язык системы.",
+        ["应用"] = "Применить",
+        ["材质"] = "Материал",
+        ["浓度"] = "Концентрация",
+        ["支持的格式：PNG / JPG / BMP / WebP。"] = "Поддерживаемые форматы: PNG / JPG / BMP / WebP.",
+        ["安全"] = "Безопасность",
+        ["校验审计日志"] = "Проверить журнал аудита",
+        ["校验审计日志，检查日志是否被改动。"] = "Проверяет журнал аудита и сообщает, меняли ли его.",
+        ["校验审计..."] = "Проверить журнал аудита...",
+        ["成就"] = "Достижения",
+        ["完成日常操作即可解锁成就，进度保存在本机。"] = "Достижения открываются за повседневные действия; прогресс хранится на этом устройстве.",
+        ["成就面板..."] = "Панель достижений...",
+        ["本地文件加密工具，数据与密钥均保存在本机，不会上传。"] = "Локальный инструмент шифрования: данные и ключи остаются на устройстве и никуда не загружаются.",
+        ["© 瑶璎珞。软件按现状提供，请自行妥善保存恢复密钥。"] = "© Яо Инло. Программа предоставляется «как есть»; самостоятельно сохраните копию ключа восстановления.",
+        ["诊断"] = "Диагностика",
+        ["未找到 CLI 程序时，可在此重新检测或修改配置。"] = "Если CLI не найден, укажите его заново или измените конфигурацию здесь.",
+        ["作者的小巧思"] = "Маленькие штучки автора",
+};
 
-    // 外文→中文反向表
     private static readonly Dictionary<string, string> ZhFromEnMap = BuildReverseMap(EnMap);
     private static readonly Dictionary<string, string> ZhFromRuMap = BuildReverseMap(RuMap);
 
     public static string Current { get; private set; } = Zh;
 
-    // 启动期初始化语
+    // 启动期初始化语言
     public static void Init()
     {
         var saved = App.Settings.Current.Language;
@@ -952,7 +1040,6 @@ public static class L10n
             : saved;
     }
 
-    // 规范回中文
     public static string T(string text)
     {
         string baseZh = text;

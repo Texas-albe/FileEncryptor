@@ -22,7 +22,7 @@
             </Border>
 
             <Grid Grid.Column="1" RowDefinitions="Auto,Auto" RowSpacing="0" VerticalOptions="Center">
-                <!-- 曲名与时间同一 -->
+                <!-- 曲名与时间同一行 -->
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                     <Label x:Name="LblTitle" Text="{local:Zh 还没有放入音乐}" FontSize="{StaticResource FontSizeCaption}"
                            LineBreakMode="TailTruncation" MaxLines="1"

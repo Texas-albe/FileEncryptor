@@ -12,6 +12,7 @@ public partial class TrashPage : ContentPage
     {
         InitializeComponent();
         VaultService.SessionLocked += OnSessionLocked;
+        DialogPageChrome.ApplyCard(this, modal: true);
     }
 
     protected override void OnAppearing()
@@ -42,7 +43,6 @@ public partial class TrashPage : ContentPage
             });
             if (ver != _loadVer) return;
             TrashList.ItemsSource = list;
-            // 空列表没有可清
             BtnEmpty.IsVisible = list.Count > 0;
             int soon = list.Count(e => e.IsExpiring);
             string tail = soon > 0 ? L10n.F(" 其中 {0} 项即将到期。", soon) : "";

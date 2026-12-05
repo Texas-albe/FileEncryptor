@@ -56,7 +56,6 @@ public static class PtdToolkit
         try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
-    // 只读头部信息
     public static unsafe PtdInfo Info(string ptdPath)
     {
         byte[] buf = new byte[4096];
@@ -78,7 +77,6 @@ public static class PtdToolkit
             GetU("key_version"));
     }
 
-    // 恢复容器内加密
     public static unsafe string OriginalName(string ptdPath, byte[] password)
     {
         byte[] buf = new byte[1024];
@@ -226,7 +224,6 @@ public static class PtdToolkit
     }
 
     // 分卷
-    // "foo.003.ptd" ->
     public static string BasePtdOf(string file)
     {
         if (!file.EndsWith(".ptd", StringComparison.OrdinalIgnoreCase)) return "";
@@ -297,7 +294,6 @@ public static class PtdToolkit
         return vols.Count;
     }
 
-    // SHA256 校验单
     public static void WriteSha256Sidecar(string ptdPath)
     {
         byte[] hash;

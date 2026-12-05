@@ -1,8 +1,5 @@
 // 图片画廊
-// 交互
-// 位移阈值 / 轻扫速
-// pager 与 overlay 同帧
-// 窗口化三单元回
+// 交互：pager 与 overlay 同帧切，否则滑动和淡入淡出会错开一帧
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -16,7 +13,7 @@ using Microsoft.Maui.Graphics;
 
 namespace FileEncryptorMobile;
 
-// 画廊单页数据模
+// 画廊单页数据模型
 public sealed class GalleryImage : INotifyPropertyChanged
 {
     public VaultItem Item { get; set; } = null!;
@@ -36,7 +33,6 @@ public sealed class GalleryImage : INotifyPropertyChanged
         set { _loading = value; OnPropertyChanged(); }
     }
 
-    // 解密/解码失败
     private bool _error;
     public bool Error
     {
@@ -44,7 +40,6 @@ public sealed class GalleryImage : INotifyPropertyChanged
         set { _error = value; OnPropertyChanged(); }
     }
 
-    // 缩略图缓存路径
     public string ThumbPath { get; set; } = "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -58,24 +53,21 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
     private readonly List<VaultItem> _imgs;
     private readonly int _startIndex;
     private bool _active = true;
-    // 三单元对应
+    // 三单元对应左中右三个位置
     private readonly NativeImageHost[] _cellHosts = new NativeImageHost[3];
-    // 每格代际计数
     private readonly int[] _slotGen = new int[3];
-    // 各格当前显示
     private readonly bool[] _cellFull = new bool[3];
     // 每格已上屏
     private readonly int[] _cellStage = new int[3];
-    // 逐带渲染进行
     private readonly bool[] _cellBandsPending = new bool[3];
     // 逐带进度
     private readonly int[] _bandNextY = { -1, -1, -1 };
     private readonly string?[] _bandPath = new string?[3];
 
-    // 窗口化三单元
+    // 窗口化三单元，预加载下一屏用
     private readonly GalleryImage[] _g = new GalleryImage[3];
     private readonly View[] _cellViews = new View[3];
-    // 相邻格加载态控
+    // 相邻格加载态控件
     private readonly View[] _cellLoaders = new View[3];
     private readonly View[] _cellErrs = new View[3];
 
@@ -112,15 +104,12 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
     private const float BackMs = 160;           // 回弹动画时长
     private const float TapMovePx = 24;         // 位移小于此值
     private const long TapMs = 250;
-    // ≤1.5MB 一次直出、跳过逐
     private const long DirectBytes = 1536L * 1024;
 
     public ImageViewerPage(VaultService vault, List<VaultItem> images, int startIndex)
     {
         InitializeComponent();
         NavigationPage.SetHasNavigationBar(this, false);
-        // Shell 自带蓝色标题栏
-        // 且与新顶栏叠成
         Microsoft.Maui.Controls.Shell.SetNavBarIsVisible(this, false);
         Microsoft.Maui.Controls.Shell.SetTabBarIsVisible(this, false);
         _vault = vault;
@@ -133,7 +122,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         NativeImageHost.OverlayMounted += OnOverlayMounted;   // 图片窗口上树
     }
 
-    // 创建 3 个复用单元
+    // 创建 3 个复用单元，左中右各一个
     private void BuildCells()
     {
         for (int i = 0; i < 3; i++)
@@ -198,7 +187,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         _pageWpx = (float)(width * _density);
         for (int i = 0; i < 3; i++)
             AbsoluteLayout.SetLayoutBounds(_cellViews[i], new Rect(i * _pageW, 0, _pageW, _pageH));
-        // 非拖拽/动画时始
+        // 非拖拽/动画时始终拉回当前页
         if (!_dragging && !_animating && !_flying && !_closing)
             ApplyTx(-_pageWpx);
         if (first)
@@ -209,15 +198,13 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
             AssignSlot(2, _index + 1);
             UpdateInfo(_g[1]);
             CreateBars();
-            // 显示，不走淡入动
+            // 显示，不走淡入动效（进场动画由 EntryFly 统一管）
             Viewport.Opacity = 1;
             EntryFly();
         }
     }
 
-    // 把第 slot 个单元指
-    // carried
-    // 是糊缩略图
+    // carried/startY 是糊的缩略图，别当原图用
     private void AssignSlot(int slot, int imgIndex, Android.Graphics.Bitmap? carried = null,
         bool carriedFull = false, bool skipLoad = false, bool carriedPartial = false,
         int carriedNextY = 0, string? carriedPath = null)
@@ -235,7 +222,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
             _bandPath[slot] = null;
             return;
         }
-        // 同图重复指派
+        // 同图重复指派，直接跳过
         if (carried is null && g.Index == imgIndex &&
             ReferenceEquals(g.Item, _imgs[imgIndex]) && _cellFull[slot] &&
             !_cellBandsPending[slot])
@@ -252,7 +239,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         {
             if (carriedPartial && carriedPath is not null && !carried.IsRecycled)
             {
-                // 下一张已加载一
                 g.Loading = false;
                 _cellFull[slot] = false;
                 _cellStage[slot] = 3;
@@ -285,7 +271,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         if (!skipLoad) LoadOne(g, slot);
     }
 
-    // 页码 / 文件名 / 元数
     private void UpdateInfo(GalleryImage g)
     {
         _fileName = g.Item?.Name ?? "";
@@ -297,7 +282,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         ApplyBarText();
     }
 
-    // 解密完成后补分
     private void SetMetaResolution(int w, int h)
     {
         _metaRes = $"{w}×{h}";
@@ -317,7 +301,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         catch { }
     }
 
-    // 取系统返回箭头
+    // 取系统返回箭头图标，拿不到就自己画
     private static int ResolveBackDrawable(global::Android.App.Activity act)
     {
         try
@@ -405,7 +389,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         catch { }
     }
 
-    // 栏窗口
+    // 栏窗口参数：顶栏底栏各挂一个 ApplicationPanel 类型的窗口
     private static global::Android.Views.WindowManagerLayoutParams BarLp(
         global::Android.Views.GravityFlags gravity) =>
         new(global::Android.Views.ViewGroup.LayoutParams.MatchParent,
@@ -512,7 +496,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         catch (Exception ex) { NativeImageHost.Log($"Bars fail {ex.Message}"); }
     }
 
-    // 异形屏安全区
     private void ApplySafeInsets()
     {
         if (_topBar is null || _bottomBar is null) return;
@@ -595,8 +578,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         catch { }
     }
 
-    // 隐藏时窗口仍
-    // 补 NotTouchable 让事件透传回
+    // 隐藏时窗口仍然占着触摸，标志得跟着可见性一起改
     private void ApplyBarTouchFlags()
     {
         try
@@ -692,7 +674,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         _iconBack = _iconExport = _iconCur = null;
     }
 
-    // 图片窗口每次挂
+    // 图片窗口每次挂上都要重新算一次参数，屏幕转了就得重挂
     private void OnOverlayMounted()
     {
         var top = _topBar;
@@ -723,7 +705,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         _ = ExitWithUiAsync();
     }
 
-    // 对接列表多选
     private void OnBarCheck(object? s, EventArgs e)
     {
         var item = _g[1]?.Item;
@@ -737,7 +718,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
 
     private void OnBarExport(object? s, EventArgs e) => _ = ExportCurrentAsync();
 
-    // 导出安全警告
     private Task<bool> ConfirmExportAsync()
     {
         var tcs = new TaskCompletionSource<bool>();
@@ -865,7 +845,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
                 root.TranslationX = 0f;
                 for (int i = 0; i < 3; i++) _cellHosts[i]?.NudgeTo(0f);
                 HideEntryNeighbors(false);
-                // 入场期间上树
                 root.Post(() => { for (int i = 0; i < 3; i++) _cellHosts[i]?.Reposition(); });
             };
             a.Start();
@@ -873,7 +852,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         catch { _flying = false; HideEntryNeighbors(false); }
     }
 
-    // 入场只让当前格
     // 划入起点整屏
     private void HideEntryNeighbors(bool on)
     {
@@ -918,7 +896,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
     }
 
     // 退出
-    // 动画期间背景
+    // 动画期间背景拿抓屏那张顶着
     public async Task ExitWithUiAsync()
     {
         if (_closing) return;
@@ -929,8 +907,8 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         DropSlotCache(0);
         DropSlotCache(2);
         CaptureUiBackdrop();
-        // pop 会触发 OnDisappearing /
-        // 三者
+        // pop 会触发 OnDisappearing，清理动作得放这儿，不能放 OnNavigatedFrom
+        // 三者（相邻格、宿主、退出动画）都得在这条路径上走一遍
         foreach (var h in _cellHosts) h?.BeginExit();
         bool popped = false;
         try { await Navigation.PopAsync(false); popped = true; }
@@ -971,9 +949,8 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         NativeImageHost.OverlayMounted -= OnOverlayMounted;
     }
 
-    // 一次只上屏高清
     // 大图
-    // 小图一次合成即
+    // 小图一次合成即可，别在滑动时反复解码
     private void LoadOne(GalleryImage g, int slot)
     {
         if (g.Item is null) return;
@@ -1021,16 +998,13 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         });
     }
 
-    // 解码文件并
     // 根因
-    // 用原生 ImageView 宿主直接
     private void ShowCellImage(int slot, string path, int gen,
         bool full = false, bool final = true, int stage = 3, bool progressive = false,
         Android.Graphics.Bitmap? carried = null, int startY = 0)
     {
         if (progressive)
         {
-            // 首带解码/大 Bitmap 分配
             _cellBandsPending[slot] = true;
             _bandPath[slot] = path;
             _bandNextY[slot] = startY;
@@ -1042,7 +1016,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
             Android.Graphics.Bitmap? bmp = DecodeFile(path, ViewMaxSide);
             if (bmp is null && full)
             {
-                // 全图解码失败
                 string? tp = _g[slot]?.ThumbPath;
                 if (!string.IsNullOrEmpty(tp)) bmp = DecodeFile(tp, 0);
                 if (bmp is not null) full = false;
@@ -1061,11 +1034,10 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
                 // 代际守卫
                 if (_closing || _slotGen[slot] != gen) { bmp.Recycle(); return; }
                 // MT 风格保险
-                // 强制重产出标准
                 Android.Graphics.Bitmap? safe = null;
                 try { safe = Android.Graphics.Bitmap.CreateScaledBitmap(bmp, bmp.Width, bmp.Height, false); } catch { }
                 if (safe is not null && safe.Handle != bmp.Handle) { bmp.Recycle(); bmp = safe; }
-                // 同格同代只允许
+                // 同格同代只允许进一次，退化的旧带不能覆盖新的
                 if (_cellStage[slot] >= stage) { bmp.Recycle(); return; }
                 _cellStage[slot] = stage;
                 _cellFull[slot] = full;
@@ -1075,10 +1047,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         });
     }
 
-    // 大图逐带渲染
-    // 首帧先画好第一
-    // 同一个 mutable Bitmap 只
-    // carried/startY
+    // 首帧先画好第一带，carried/startY 是上一轮传下来的续画位置
     private async Task RenderBands(int slot, string path, int gen,
         Android.Graphics.Bitmap? carried = null, int startY = 0)
     {
@@ -1197,7 +1166,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
     private void FallbackDecode(int slot, string path, int gen) =>
         ShowCellImage(slot, path, gen, full: true);
 
-    // 全图解码上限
     // 超大图
     private static int ViewMaxSide
     {
@@ -1278,9 +1246,8 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
             _cellHosts[i]?.FollowPanTo(_txPx);
     }
 
-    // 手势接管挂载
-    // 探针定位结论
-    // PagerTouchListener 必须字段强引用
+    // 探针定位结论：得挂在 pager 的 clip 上
+    // PagerTouchListener 必须字段强引用，否则 GC 收走后触摸就没反应了
     private PagerTouchListener? _pagerTouch;
 
     private void AttachProbes(global::Android.Views.View pagerView)
@@ -1306,10 +1273,10 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         var a = global::Android.Animation.ValueAnimator.OfFloat(from, to);
         a.SetDuration((long)ms);
         a.SetInterpolator(new global::Android.Views.Animations.DecelerateInterpolator(2f));
-        // cancel 也会触发 AnimationEnd：置标志
+        // cancel 也会触发 AnimationEnd：置标志位避免误判
         bool cancelled = false;
         a.AnimationCancel += (s, e) => cancelled = true;
-        // AnimatedFraction 是插值后进度，避
+        // AnimatedFraction 是插值后的进度，避免在 Update 里自己算缓动
         a.Update += (s, e) => ApplyTx(from + (to - from) * a.AnimatedFraction);
         a.AnimationEnd += (s, e) =>
         {
@@ -1344,7 +1311,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
             if (os >= 0)
             {
                 var bmp = _cellHosts[os]?.DetachBitmap();
-                // 逐带未画完
+                // 逐带未画完，位图得接着往下画
                 bool pending = _cellBandsPending[os] && bmp is not null;
                 carried[ns] = bmp;
                 carriedPartial[ns] = pending;
@@ -1354,7 +1321,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
                 _cellFull[os] = false;
             }
         }
-        // 被划走那张落
         int goneSlot = left ? 0 : 2;
         if (carried[goneSlot] is not null)
         {
@@ -1376,10 +1342,9 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         ApplyTx(-_pageWpx);
         UpdateInfo(_g[1]);
         ApplyCheckIcon();        // 换图后同步外面
-        // 隐藏态翻页不自
+        // 隐藏态翻页不自动把顶底栏亮回来
     }
 
-    // 原生手势回调
     public bool OnPagerDown()
     {
         if (_animating || _flying || _closing || IsZoomed() || _pageWpx <= 0)
@@ -1414,7 +1379,6 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
     {
         if (!_dragging) return;
         _dragging = false;
-        // 边缘返回手势二
         if (NativeImageHost.InEdgeGestureZone(downX))
         {
             NativeImageHost.Log($"Up edge guard down={downX:F0} up={upX:F0}");
@@ -1424,7 +1388,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         double disp = _txPx + _pageWpx;     // 距居
         if (Math.Abs(disp) < TapMovePx && dtMs < TapMs)
         {
-            // 视为点
+            // 位移小、时间短，当成点击
             OnImageTapped(this, EventArgs.Empty);
             StartSnap(-_pageWpx, BackMs);
             return;
@@ -1451,12 +1415,11 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
         StartSnap(-_pageWpx, BackMs);
     }
 
-    // 缩放只作用当
+    // 缩放只作用当前这格，邻格不跟
     public bool IsZoomed() => _cellHosts[1]?.Zoomed == true;
     public void OnZoomBy(float f, float x, float y) => _cellHosts[1]?.ZoomBy(f, x, y);
     public float OnZoomPan(float dx, float dy) => _cellHosts[1]?.PanBy(dx, dy) ?? 0f;
 
-    // 放大态拖到边界
     public void OnZoomEdgePage(int dir)
     {
         if (_animating || _flying || _closing || _imgs.Count <= 1 || _pageWpx <= 0) return;
@@ -1470,7 +1433,7 @@ public partial class ImageViewerPage : ContentPage, IPagerTouchSink
 
     private void OnImageTapped(object? sender, EventArgs e) => ToggleBars();
 
-    // 纯点
+    // 只是点了一下，没滑动
     public void OnPagerTap()
     {
         OnPagerCancel();   // 复位 _dragging 并回弹

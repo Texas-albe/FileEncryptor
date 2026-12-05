@@ -3,45 +3,15 @@
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
 
-    <!-- Note -->
-
-    <!-- 主题色与启动图/ -->
+    <!-- 主题色，跟启动图和桌面图标是同一套 -->
     <Color x:Key="Primary">#4A72C8</Color>
     <Color x:Key="PrimaryDark">#6E93DE</Color>
     <Color x:Key="PrimaryDarkText">#242424</Color>
     <Color x:Key="Secondary">#DCE6F8</Color>
     <Color x:Key="SecondaryDarkText">#B9CBEE</Color>
-    <Color x:Key="Tertiary">#35558F</Color>
 
     <Color x:Key="White">White</Color>
     <Color x:Key="Black">Black</Color>
-    <Color x:Key="Magenta">#D600AA</Color>
-    <Color x:Key="MidnightBlue">#190649</Color>
-    <Color x:Key="OffBlack">#1f1f1f</Color>
-
-    <Color x:Key="Gray100">#E1E1E1</Color>
-    <Color x:Key="Gray200">#C8C8C8</Color>
-    <Color x:Key="Gray300">#ACACAC</Color>
-    <Color x:Key="Gray400">#919191</Color>
-    <Color x:Key="Gray500">#6E6E6E</Color>
-    <Color x:Key="Gray600">#404040</Color>
-    <Color x:Key="Gray900">#212121</Color>
-    <Color x:Key="Gray950">#141414</Color>
-
-    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource Primary}"/>
-    <SolidColorBrush x:Key="SecondaryBrush" Color="{StaticResource Secondary}"/>
-    <SolidColorBrush x:Key="TertiaryBrush" Color="{StaticResource Tertiary}"/>
-    <SolidColorBrush x:Key="WhiteBrush" Color="{StaticResource White}"/>
-    <SolidColorBrush x:Key="BlackBrush" Color="{StaticResource Black}"/>
-
-    <SolidColorBrush x:Key="Gray100Brush" Color="{StaticResource Gray100}"/>
-    <SolidColorBrush x:Key="Gray200Brush" Color="{StaticResource Gray200}"/>
-    <SolidColorBrush x:Key="Gray300Brush" Color="{StaticResource Gray300}"/>
-    <SolidColorBrush x:Key="Gray400Brush" Color="{StaticResource Gray400}"/>
-    <SolidColorBrush x:Key="Gray500Brush" Color="{StaticResource Gray500}"/>
-    <SolidColorBrush x:Key="Gray600Brush" Color="{StaticResource Gray600}"/>
-    <SolidColorBrush x:Key="Gray900Brush" Color="{StaticResource Gray900}"/>
-    <SolidColorBrush x:Key="Gray950Brush" Color="{StaticResource Gray950}"/>
 
     <!-- ===== 语义色板 =====
          页面/组件只引用这里的 Light/Dark 成对键，避免散落的硬编码色值在深色模式下失配。
@@ -66,7 +36,9 @@
     <Color x:Key="TextPrimaryDark">#F1F3F6</Color>
     <Color x:Key="TextSecondaryLight">#5B6472</Color>
     <Color x:Key="TextSecondaryDark">#A6AEBA</Color>
-    <Color x:Key="TextMutedLight">#7C8492</Color>
+    <!-- 弱文字：压到 4.5:1 以上。原来的 #7C8492 只有 3.52:1，
+         浅色底上那几行说明性文字看着发虚 -->
+    <Color x:Key="TextMutedLight">#68707F</Color>
     <Color x:Key="TextMutedDark">#838B97</Color>
 
     <!-- 选中/强调浅底 -->

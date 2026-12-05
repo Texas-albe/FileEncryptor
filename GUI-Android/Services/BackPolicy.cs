@@ -1,31 +1,29 @@
 // 返回键统一策略
 // 规则
-// 进度浮层
-//   鸣谢模态页     → 关闭
-// 被 push
-// 加密库子目录         → 返
-// 加密库根             → 锁定加
-// 其他非主页 Tab           → 回主
-// 主页                     →
+// 进度浮层          → 关闭
+// 鸣谢模态页        → 关闭
+// 被 push 的页      → 关掉自己
+// 加密库子目录      → 返回上一层
+// 加密库根          → 锁定加密库
+// 主页              → 交回系统
 using FileEncryptorMobile.Services;
 
 namespace FileEncryptorMobile;
 
 public static class BackPolicy
 {
-    // true = 已消费返回键
     public static bool Handle()
     {
         var shell = Shell.Current;
         if (shell is null) return false;
         var page = shell.CurrentPage;
 
-        // 进度浮层优先
         if (ProgressPage.IsShowing) { ProgressPage.Hide(); return true; }
         if (CryptoPage.HandleBack()) return true;
+        if (shell.Navigation.ModalStack.LastOrDefault() is TutorialPage)
+        { _ = shell.Navigation.PopModalAsync(); return true; }
         if (page is CreditsPage) { _ = page.Navigation.PopModalAsync(); return true; }
 
-        // 视频播放页
         var vvTop = page as VideoViewerPage ??
                     (page.Navigation.NavigationStack.Count > 1
                         ? page.Navigation.NavigationStack[^1] as VideoViewerPage
@@ -38,8 +36,6 @@ public static class BackPolicy
 
         // 导航栈顶确
         // 用 NavigationStack.Count>
-        // 即使没有预览页 Count
-        // 故改
         // 关闭走 ExitWithUiAsync：页面
         var ivTop = page as ImageViewerPage ??
                     (page.Navigation.NavigationStack.Count > 1
@@ -47,21 +43,37 @@ public static class BackPolicy
                         : null);
         if (ivTop is not null)
         {
-            // 放大态先退回 1 倍
             if (ivTop.IsZoomed()) { ivTop.ResetZoomForBack(); return true; }
             _ = ivTop.ExitWithUiAsync();
             return true;
         }
 
-        // 文本/Hex 预览页
-        // （无此分支
+        // 文本编辑器：有未保存的修改先问一句，别把改动丢了
+        var edTop = page as TextEditorPage ??
+                    (page.Navigation.NavigationStack.Count > 1
+                        ? page.Navigation.NavigationStack[^1] as TextEditorPage
+                        : null);
+        if (edTop is not null)
+        {
+            _ = edTop.LeaveAsync();
+            return true;
+        }
+
+        // 文本/Hex 预览页，压栈时取栈顶那个
         var pvTop = page as PreviewPage ??
                     (page.Navigation.NavigationStack.Count > 1
                         ? page.Navigation.NavigationStack[^1] as PreviewPage
                         : null);
+
         if (pvTop is not null)
         {
             _ = pvTop.Navigation.PopAsync();
+            return true;
+        }
+
+        if (page is not null && page.Navigation.NavigationStack.Count > 1)
+        {
+            _ = page.Navigation.PopAsync();
             return true;
         }
 
@@ -73,7 +85,6 @@ public static class BackPolicy
             if (vault.IsBrowsing) { vault.LockVault(); return true; }
         }
 
-        // 其余非主页 Tab
         if (!IsHomeVisible(shell))
         {
             GoHome(shell);
@@ -102,7 +113,6 @@ public static class BackPolicy
 
     public static void GoHome(Shell shell) => GoTab(shell, nameof(HomePage));
 
-    // 当前是否主页
     public static bool IsHomeVisible(Shell shell)
     {
         var section = shell.CurrentItem?.CurrentItem;

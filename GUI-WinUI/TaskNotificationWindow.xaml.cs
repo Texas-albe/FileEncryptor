@@ -20,7 +20,6 @@ public sealed partial class TaskNotificationWindow : Window
         // Acrylic 背景
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
-        // 无边框无标题栏
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
@@ -30,7 +29,7 @@ public sealed partial class TaskNotificationWindow : Window
             presenter.IsResizable = false;
         }
 
-        // 定位到屏幕右
+        // 定位到屏幕右下角
         var displayArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
         var work = displayArea?.WorkArea ?? new Windows.Graphics.RectInt32(0, 0, 1920, 1080);
         int x = work.X + work.Width - 300 - Margin;

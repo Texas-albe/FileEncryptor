@@ -9,7 +9,7 @@ public static class Fmt
 {
     private static readonly string[] s_units = { "B", "KB", "MB", "GB", "TB" };
 
-    // B / KB / MB / GB /
+    // B / KB / MB / GB，进度条上显示的是速率不是总量
     public static string Bytes(long b)
     {
         if (b < 0) return "-";
@@ -65,7 +65,6 @@ public sealed class BatchTracker
     private bool _finished;      // Finish 后迟到回调直接
     private readonly object _lk = new();
 
-    // 并行
     private sealed class Slot
     {
         public int Index;
@@ -102,10 +101,8 @@ public sealed class BatchTracker
         Notify(force: true);
     }
 
-    // native 内部并行
     public void BeginAggregate(int fileCount, long totalBytes) => Reset(fileCount, totalBytes, true);
 
-    // 按文件计数模式
     public void BeginCount(int fileCount) => Reset(fileCount, fileCount, true, true);
 
     public void StartSlot(int id, int index, string name, ulong size)
@@ -174,8 +171,6 @@ public sealed class BatchTracker
         Notify(force: false);
     }
 
-    // 标记「正
-    // 名字只进内存快
     public void SetCurrent(int index, string name)
     {
         lock (_lk)
@@ -187,7 +182,6 @@ public sealed class BatchTracker
         Notify(force: true);
     }
 
-    // 聚合模式下逐
     public void EndAggregateFile(string name, bool ok)
     {
         lock (_lk)
@@ -201,7 +195,6 @@ public sealed class BatchTracker
         Notify(force: true);
     }
 
-    // 被取消
     // 保留已开始
     public void CancelSlot(int id, int index, string name)
     {
@@ -219,7 +212,6 @@ public sealed class BatchTracker
         Notify(force: true);
     }
 
-    // 被取消
     public void CancelAggregateFile(string name)
     {
         lock (_lk)
@@ -255,8 +247,7 @@ public sealed class BatchTracker
                 CurTotal = cur?.Total ?? 0,
                 Processed = processed,
                 Total = _total,
-                // 单文件槽位模式
-                // 聚合/计数模式没
+                // 聚合/计数模式下没有当前项，用累计值顶上
                 Index = cur is not null ? cur.Index : _index,
                 Count = _count,
                 Done = _done,
@@ -295,7 +286,6 @@ public sealed class BatchTracker
     private double Rate()
     {
         if (_samples.Count < 2) return 0;
-        // 相对末样本裁窗
         while (_samples.Count > 2 && _lastSampleT - _samples.Peek().t > WindowSec) _samples.Dequeue();
         var first = _samples.Peek();
         double dt = _lastSampleT - first.t;

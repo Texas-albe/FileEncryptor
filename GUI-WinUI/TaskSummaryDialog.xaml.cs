@@ -10,7 +10,6 @@ public sealed partial class TaskSummaryDialog : ContentDialog
 {
     public TaskSummaryDialog(string title, string duration, string avgSpeed, string encryptedSize, int done, int skip, int fail)
     {
-        // 跟随用户
         RequestedTheme = App.Settings.Current.Theme switch
         {
             AppTheme.Light => ElementTheme.Light,

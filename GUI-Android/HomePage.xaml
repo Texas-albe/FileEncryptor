@@ -14,7 +14,16 @@
                        Style="{StaticResource Caption}" />
             </VerticalStackLayout>
 
-            <!-- 进行中的批量任 -->
+            <!-- 国庆横幅：节日期间显示，平时隐藏 -->
+            <Border x:Name="BirthdayCard" IsVisible="False"
+                    Style="{StaticResource CardDanger}">
+                <VerticalStackLayout Spacing="{StaticResource SpaceSm}">
+                    <Label x:Name="LblBirthday" Style="{StaticResource SectionTitle}" />
+                    <Label x:Name="LblBirthdaySub" Style="{StaticResource Caption}" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- 进行中的批量任务，有就显示 -->
             <Border x:Name="TaskCard" IsVisible="False"
                     Style="{StaticResource CardAccent}">
                 <VerticalStackLayout Spacing="{StaticResource SpaceMd}">

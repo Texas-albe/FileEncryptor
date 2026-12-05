@@ -8,7 +8,7 @@ namespace FileEncryptorMobile.Platforms.Android;
 
 public static class ExternalAppGuard
 {
-    // 回前台后重试
+    // 回前台后重试几轮
     // 只杀后台进程
     private static readonly int[] RetryDelaysMs = { 0, 400, 1200, 2500, 4000 };
 

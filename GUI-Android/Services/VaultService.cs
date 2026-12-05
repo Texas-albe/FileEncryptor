@@ -41,13 +41,11 @@ public sealed class VaultItem : INotifyPropertyChanged
         }
     }
 
-    // 仍是不透明实色
     public Microsoft.Maui.Graphics.Color RowBg => _selected
         ? Microsoft.Maui.Graphics.Color.FromArgb("#4A72C8")
         : (IsDarkTheme ? Microsoft.Maui.Graphics.Color.FromArgb("#16181C")
                        : Microsoft.Maui.Graphics.Color.FromArgb("#F6F7F9"));
 
-    // 蓝底上默认灰字/
     public Microsoft.Maui.Graphics.Color TitleFg => _selected
         ? Microsoft.Maui.Graphics.Colors.White
         : (IsDarkTheme ? Microsoft.Maui.Graphics.Color.FromArgb("#F1F3F6") : Microsoft.Maui.Graphics.Color.FromArgb("#1B1F24"));
@@ -78,12 +76,10 @@ public sealed class VaultItem : INotifyPropertyChanged
         s_hintOff = L10n.T("滑到底\n选中");
     }
 
-    // 左滑揭示区提示
     private static string s_hintOn = L10n.T("滑到底\n取消");
     private static string s_hintOff = L10n.T("滑到底\n选中");
     public string SwipeHint => _selected ? s_hintOn : s_hintOff;
 
-    // 后缀集合唯一真
     private static readonly HashSet<string> ImgExt = new(StringComparer.OrdinalIgnoreCase)
     { ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".heif", ".avif" };
     private static readonly HashSet<string> VidExt = new(StringComparer.OrdinalIgnoreCase)
@@ -110,7 +106,6 @@ public sealed class VaultItem : INotifyPropertyChanged
     public static bool IsAudioName(string name) => AudExt.Contains(ExtOf(name));
     public static bool IsTextName(string name) => TxtExt.Contains(ExtOf(name));
 
-    // 缩略图未
     public string Placeholder => IsDir ? L10n.T("目录")
         : IsImageName(Name) ? L10n.T("图片")
         : IsVideoName(Name) ? L10n.T("视频")
@@ -118,7 +113,6 @@ public sealed class VaultItem : INotifyPropertyChanged
         : L10n.T("文件");
     public bool ShowPlaceholder => !HasThumb;
 
-    // 缩略图路径
     private string? _thumb;
     public string? ThumbSource
     {
@@ -150,7 +144,6 @@ public sealed class VaultItem : INotifyPropertyChanged
 
 public sealed record VaultFileInfo(int Mode, int Compression, int CompLevel);
 
-// 全库自检结果
 public sealed record CheckReport(bool Cancelled, ulong FilesTotal, ulong FilesChecked,
     ulong FilesFailed, ulong FilesMissing, ulong Orphans, ulong BytesChecked);
 
@@ -161,12 +154,10 @@ public sealed class VaultException : Exception
         => Status = status;
 }
 
-// native 进度回调签名
 internal delegate void VdProgressNative(ulong done, ulong total, IntPtr user);
 
 public sealed unsafe class VaultService : IDisposable
 {
-    // 读缓存
     private const ulong ReadCacheBytes = 32UL * 1024 * 1024;
     private const uint ReadCacheAhead = 8;
     private const int ChunkSize = 1024 * 1024;   // 分块读
@@ -174,7 +165,6 @@ public sealed unsafe class VaultService : IDisposable
     private IntPtr _h;
     private bool _disposed;
 
-    // 当前活动实例
     public static VaultService? Active { get; private set; }
 
     // 锁库通知
@@ -186,10 +176,7 @@ public sealed unsafe class VaultService : IDisposable
 
     public VaultService() => Active = this;
 
-    // 进行
-    // 若切后台立刻锁
     // 且锁
-    // 故长任务期间只
     public static int LongOps;
 
     private static volatile bool _lockPending;
@@ -197,9 +184,7 @@ public sealed unsafe class VaultService : IDisposable
 
     // 锁定原因
     private static string s_lockReason = "";
-    // 托管侧解锁提示
     private static volatile bool s_unlockedHint;
-    // 离页后台锁
     private static int s_locking;
     private static Task s_lockTask = Task.CompletedTask;
     public static void NoteLockReason(string reason) => s_lockReason = reason;
@@ -210,23 +195,18 @@ public sealed unsafe class VaultService : IDisposable
         return r;
     }
 
-    // 待锁只读态
     public static bool IsLockPending => _lockPending;
 
     // 锁库代次
-    // 解锁是异步
-    // 回调返回后若代
-    // 离页后仍
     private static int s_lockEpoch;
     public static int LockEpoch => Volatile.Read(ref s_lockEpoch);
 
     public static bool IsLockEpochCurrent(int epoch)
         => Volatile.Read(ref s_lockEpoch) == epoch;
 
-    // 页面离开时调用
+    // 页面离开时调用，让还挂着的解锁请求作废
     public static void InvalidatePendingUnlock() => Interlocked.Increment(ref s_lockEpoch);
 
-    // 切后台自动锁定
     public static void LockActive()
     {
         InvalidatePendingUnlock();
@@ -247,7 +227,6 @@ public sealed unsafe class VaultService : IDisposable
         catch { /* 锁失败不影响界面切换 */ }
     }
 
-    // 长任务开始/结束
     public static void BeginLongOp() => Interlocked.Increment(ref LongOps);
 
     public static void EndLongOp()
@@ -260,18 +239,15 @@ public sealed unsafe class VaultService : IDisposable
         }
         if (!_lockPending) return;
         _lockPending = false;
-        // 切过后台即锁
         NoteLockReason(L10n.T("长时间任务结束，已按后台规则锁定"));
         DoLockActive();
     }
 
     public bool IsOpen => _h != IntPtr.Zero;
     public bool IsUnlocked => _h != IntPtr.Zero && VdiskNative.vdisk_is_unlocked(_h) == 1;
-    // unlock 时索引读失败
     public bool IsIndexDamaged => _h != IntPtr.Zero && VdiskNative.vdisk_index_damaged(_h) == 1;
     public string RootDir { get; private set; } = "";
 
-    // 库加载即校验 ABI
     public static void VerifyAbi()
     {
         uint v = VdiskNative.vdisk_abi_version();
@@ -280,8 +256,7 @@ public sealed unsafe class VaultService : IDisposable
                 L10n.F("native ABI 版本不匹配：库 0x{0:X8}，期望 0x{1:X8}", v, VdiskNative.ExpectedAbiVersion));
     }
 
-    // 只读口令校验
-    // zPass 为 NUL 结尾 UTF-8，调用方负
+    // 只读口令校验（局域网共享用）：仅与当前已解锁会话的主密码做常数时间比对，
     public bool VerifyPassword(byte[] zPass, bool useRecovery = false)
     {
         if (!IsOpen) throw new VaultException(VDiskStatus.Locked, L10n.T("加密库未打开"));
@@ -294,7 +269,6 @@ public sealed unsafe class VaultService : IDisposable
         }
     }
 
-    // 建库并指定
     public static void InitEx(string libraryDir, int mode, int compressPolicy)
     {
         int rc = VdiskNative.vdisk_init_ex(libraryDir, mode, compressPolicy);
@@ -306,7 +280,6 @@ public sealed unsafe class VaultService : IDisposable
         throw new VaultException(st, msg);
     }
 
-    // 运行中切换库默
     public void SetDefaultMode(int mode, int compressPolicy)
     {
         EnsureOpen();
@@ -322,21 +295,18 @@ public sealed unsafe class VaultService : IDisposable
         return rc == 0 ? new VaultFileInfo(mode, comp, lvl) : null;
     }
 
-    // 该文件是否压缩
     public bool IsCompressed(string vpath)
     {
         try { return GetFileInfo(vpath)?.Compression == 1; }
         catch { return false; }
     }
 
-    // 库是否已建
     public static bool Exists(string libraryDir)
         => File.Exists(Path.Combine(libraryDir, "vault.meta"));
 
     public void Open(string libraryDir)
     {
-        // 旧句柄关闭时索
-        // ；事后可用「重建索
+        // 旧句柄关闭时索引可能损坏，事后可用「重建索引」救
         try { Close(); }
         catch (VaultException) { }
         if (!Directory.Exists(libraryDir)) Directory.CreateDirectory(libraryDir);
@@ -348,7 +318,6 @@ public sealed unsafe class VaultService : IDisposable
     }
 
     // 关闭
-    // 该返回值若
     public void Close()
     {
         WaitForPendingLock();
@@ -370,7 +339,6 @@ public sealed unsafe class VaultService : IDisposable
         EnsureOpen();
         fixed (byte* p = passphrase)
             Check(VdiskNative.vdisk_unlock(_h, p, useRecovery ? 1 : 0));
-        // 移动端无挂载
         Check(VdiskNative.vdisk_set_writable(_h, 1));
         ResetStreamMode();   // 锁库
         VdiskNative.vdisk_set_read_cache(_h, ReadCacheBytes, ReadCacheAhead);
@@ -378,7 +346,6 @@ public sealed unsafe class VaultService : IDisposable
         s_unlockedHint = true;
     }
 
-    // 流式播放
     private int _streamRef;
 
     public void EnterStreamMode()
@@ -397,7 +364,6 @@ public sealed unsafe class VaultService : IDisposable
             VdiskNative.vdisk_set_read_cache(_h, ReadCacheBytes, ReadCacheAhead);
     }
 
-    // 锁库、关闭、重解锁
     private void ResetStreamMode() => Interlocked.Exchange(ref _streamRef, 0);
 
     // 设置页改档位
@@ -407,7 +373,6 @@ public sealed unsafe class VaultService : IDisposable
             VdiskNative.vdisk_set_idle_timeout(_h, VaultIdle.Seconds);
     }
 
-    // 切到别
     public static void LockOnLeaveVault()
     {
         InvalidatePendingUnlock();
@@ -420,7 +385,6 @@ public sealed unsafe class VaultService : IDisposable
         NoteLockReason(L10n.T("离开加密库，已自动锁定"));
         var v = Shared;
         if (!s_unlockedHint || !v.IsUnlocked) return;
-        // 逻辑锁立即生效
         s_unlockedHint = false;
         Volatile.Write(ref s_locking, 1);
         // native 清场放后台
@@ -447,7 +411,6 @@ public sealed unsafe class VaultService : IDisposable
         if (_h == IntPtr.Zero) return;
         if (s_lockReason.Length == 0) s_lockReason = L10n.T("已手动锁定加密库");
         Check(VdiskNative.vdisk_lock(_h));
-        // 锁库即清解密派
         // cim_* 不在范围
         _ = Task.Run(CacheJanitor.PurgeOnLock);
         try { SessionLocked?.Invoke(); } catch { }
@@ -470,18 +433,15 @@ public sealed unsafe class VaultService : IDisposable
 
         int esz = VdiskNative.SizeOfEntry;
         IntPtr buf = Marshal.AllocHGlobal((nint)(count * (ulong)esz));
-        // native 形参是 VDiskEntry**：必须传「存
-        // 把数组首
-        // 条目
-        // name 指针 → PtrToStringUTF8 段错误
+        // native 形参是 VDiskEntry**：必须传「存数组首地址的槽」
+        // 改这行请奶茶（真的）
         IntPtr slot = Marshal.AllocHGlobal(IntPtr.Size);
         try
         {
             Marshal.WriteIntPtr(slot, buf);
             ulong cap = count;
             Check(VdiskNative.vdisk_readdir(_h, vpath, slot, &cap));
-            // 第二段 native
-            // 必须
+            // 第二段 native 返回的条数才是有效的，前一段 count 只是容量
             ulong valid = Math.Min(cap, count);
             for (ulong i = 0; i < valid; i++)
             {
@@ -553,7 +513,6 @@ public sealed unsafe class VaultService : IDisposable
         int n = items.Count;
         int[] status = new int[n];
         if (n == 0) return status;
-        // 全部路径拼进单
         byte[] buf;
         int[] off = new int[2 * n];
         {
@@ -594,17 +553,15 @@ public sealed unsafe class VaultService : IDisposable
         return status;
     }
 
-    // native 进度回调 thunk：GCHandle 托管
-    // 必须静态只读
-    // 回调跳进已回收
+    // native 进度回调 thunk：GCHandle 托管着托管侧的委托，
+    // 回调跳进来时从 user 指针取回来用
     static readonly VdProgressNative ProgressThunk = (d, t, user) =>
     {
         var h = GCHandle.FromIntPtr(user);
         ((Action<ulong, ulong>)h.Target!)(d, t);
     };
 
-    // 单项完成回调 thunk
-    // 回调发生
+    // 单项完成回调 thunk。回调发生在 native 线程上，抛异常不能穿回 C++
     static readonly VdiskNative.ItemDoneThunk DoneThunk = (i, st, user) =>
     {
         try
@@ -615,8 +572,7 @@ public sealed unsafe class VaultService : IDisposable
         catch { /* 收尾异常不中断整批 */ }
     };
 
-    // 逐项进度回调 thunk
-    // 实现只应
+    // 逐项进度回调 thunk。实现只应做转发，别在这里干重活
     static readonly VdiskNative.ItemProgressThunk ItemProgressThunk = (i, d, t, user) =>
     {
         try
@@ -655,7 +611,6 @@ public sealed unsafe class VaultService : IDisposable
         finally { ph.Free(); ch.Free(); }
     }
 
-    // 当前文件名字回
     static readonly VdiskNative.NameThunk NameThunk = (vpath, user) =>
     {
         try
@@ -666,7 +621,7 @@ public sealed unsafe class VaultService : IDisposable
         catch { /* 展示失败不影响校验 */ }
     };
 
-    // 全库完整性自检
+    // 全库完整性自检, 坏块直接报出来
     public CheckReport CheckLibrary(Action<ulong, ulong>? progress = null, Func<bool>? cancel = null,
         Action<string>? onFile = null)
     {
@@ -711,7 +666,6 @@ public sealed unsafe class VaultService : IDisposable
         finally { handle.Free(); }
     }
 
-    // 单次导入覆盖算
     public void ImportFdEx(string vpath, int inFd, int mode, int compressPolicy,
         Action<ulong, ulong>? progress = null)
     {
@@ -726,11 +680,8 @@ public sealed unsafe class VaultService : IDisposable
         finally { handle.Free(); }
     }
 
-    // 批量并行导入
-    // 进度
-    // 带取消
-    // 取消后剩余项
-    // mode=0 沿用库默认
+    // 带取消的批量导入。取消后剩余项不再处理，
+    // 已经处理完的那些结果照常返回
     public List<VDiskStatus> ImportManyEx(List<(string Rel, int Fd)> items,
         Action<ulong, ulong>? progress = null, Action<int, VDiskStatus>? onDone = null,
         Func<bool>? cancel = null, bool finalize = true,
@@ -812,21 +763,19 @@ public sealed unsafe class VaultService : IDisposable
     }
 
     // 跨批导入
-    // 省掉每批一次 Argon2id
+    // 省掉每批一次 Argon2id；end 清空缓存并重建一次索引派生缓存。未调用 begin 时各批自派生自重建。
     public void ImportBegin()
     {
         EnsureUnlocked();
         Check(VdiskNative.vdisk_import_begin(_h));
     }
-    // 结束跨批导入
     public void ImportEnd()
     {
         if (_h == IntPtr.Zero) return;
         Check(VdiskNative.vdisk_import_end(_h));
     }
 
-    // 带进度/取消
-    // 返回 false =
+    // 带进度/取消的删除。返回 false = 被用户取消，不是出错
     public bool DeleteEx(string vpath,
         Action<ulong, ulong>? progress = null, Func<bool>? cancel = null)
     {
@@ -909,12 +858,9 @@ public sealed unsafe class VaultService : IDisposable
         return (used, trash, total);
     }
 
-    // 格式化加密盘结果
     public sealed record FormatReport(bool Cancelled, ulong Removed, ulong Total);
 
-    // 格式化加密盘
     // 对齐桌面 --vault-format：删光盘内全部内容
-    // 保留 vault.meta / 盘身份 / 密码
     // 递归删顶层条目（native 已按子树整删并落盘空索引）
     // 故不调 ReindexEx，避免重新引入孤儿 .ptd
     // 长任务：自带 Begin/EndLongOp 喂狗
@@ -924,13 +870,9 @@ public sealed unsafe class VaultService : IDisposable
         BeginLongOp();
         try
         {
-            // 递归数全部文件，给进度分母
-            var allFiles = new List<string>();
-            CollectFiles("", allFiles);
-            ulong total = (ulong)allFiles.Count;
-            // 顶层条目（native 递归删各自子树）
             var top = ListDir("");
-            ulong filesDone = 0;
+            ulong total = (ulong)top.Count;
+            ulong done = 0;
             bool cancelled = false;
             foreach (var item in top)
             {
@@ -945,45 +887,24 @@ public sealed unsafe class VaultService : IDisposable
                     cancelled = true;
                     break;
                 }
-                filesDone += CountFilesUnder(item.RelPath, allFiles);
-                progress?.Invoke(filesDone, total);
+                done++;
+                progress?.Invoke(done, total);
             }
-            return new FormatReport(cancelled, filesDone, total);
+            return new FormatReport(cancelled, done, total);
         }
         finally { EndLongOp(); }
     }
 
-    // 递归收集全部文件相对路径
-    private void CollectFiles(string vpath, List<string> outFiles)
-    {
-        foreach (var it in ListDir(vpath))
-        {
-            if (it.IsDir) CollectFiles(it.RelPath, outFiles);
-            else outFiles.Add(it.RelPath);
-        }
-    }
-
-    // 统计某顶层条目（含自身若是文件）覆盖的文件数
-    private ulong CountFilesUnder(string rel, List<string> allFiles)
-    {
-        ulong c = 0;
-        string pfx = rel + "/";
-        foreach (var f in allFiles)
-            if (f == rel || f.StartsWith(pfx, StringComparison.Ordinal)) c++;
-        return c;
-    }
-
-    // 保留命名空间
+    // 保留命名空间查询结果缓存
     private static string? s_reservedName;
     public static string ReservedName
         => s_reservedName ??= (Marshal.PtrToStringUTF8(VdiskNative.vdisk_reserved_name())
             ?? throw new VaultException(VDiskStatus.Internal, L10n.T("native 未提供保留目录名")));
 
-    // 根层保留路径判
+    // 根层保留路径判断
     public static bool IsReservedPath(string relPath)
         => VdiskNative.vdisk_is_reserved_path(relPath) != 0;
 
-    // 随机块读
     public byte[] ReadRange(string vpath, ulong offset, int len)
     {
         EnsureUnlocked();
@@ -996,7 +917,7 @@ public sealed unsafe class VaultService : IDisposable
         return buf;
     }
 
-    // 随机块读进调用
+    // 随机块读，进调用方的目标缓冲
     public int ReadRangeTo(string vpath, ulong offset, byte[] dst, int dstOffset, int len)
     {
         EnsureUnlocked();
@@ -1008,13 +929,18 @@ public sealed unsafe class VaultService : IDisposable
         return (int)want;
     }
 
-    // 整文件写入
-    // 目标文件必须先
     public void WriteFile(string vpath, byte[] data)
     {
         EnsureUnlocked();
         fixed (byte* p = data)
             Check(VdiskNative.vdisk_write_file(_h, vpath, 0, p, (ulong)data.Length));
+    }
+
+    // 写短了要截断，不然尾部留着旧内容
+    public void TruncateFile(string vpath, ulong newSize)
+    {
+        EnsureUnlocked();
+        Check(VdiskNative.vdisk_truncate_file(_h, vpath, newSize));
     }
 
     // 恢复密钥
@@ -1033,7 +959,6 @@ public sealed unsafe class VaultService : IDisposable
         Check(VdiskNative.vdisk_recovery_create(_h, code));
     }
 
-    // 使用恢复密钥取
     // 返回 NUL 结尾 byte[]
     public byte[]? RecoverPassphrase(byte[] code)
     {
@@ -1073,7 +998,6 @@ public sealed unsafe class VaultService : IDisposable
             throw new VaultException(VDiskStatus.Locked, L10n.T("加密库已锁定"));
     }
 
-    // native 英文错误码转
     internal static string StatusText(VDiskStatus st) => st switch
     {
         VDiskStatus.Auth => L10n.T("密码或恢复密钥错误"),

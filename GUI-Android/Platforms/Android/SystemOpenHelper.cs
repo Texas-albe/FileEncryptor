@@ -1,7 +1,7 @@
 // 系统内置应用打开：FileProvider 授权 content:// 后走 ACTION_VIEW，不弹分享面板
 using Android.Content;
 using Android.Webkit;
-using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.ApplicationModel;
 using FileEncryptorMobile.Services;
 namespace FileEncryptorMobile.Platforms.Android;
 public static class SystemOpenHelper

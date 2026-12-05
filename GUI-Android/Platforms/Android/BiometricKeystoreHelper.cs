@@ -1,5 +1,5 @@
 ﻿#pragma warning disable CA1416
-// 生物认证密钥公
+// 生物认证密钥封装，只有认证过的人能解开
 using Android.Hardware.Biometrics;
 using Android.OS;
 using Android.Security.Keystore;
@@ -88,7 +88,7 @@ internal static class BiometricKeystoreHelper
         public override void OnAuthenticationError(BiometricErrorCode errorCode,
             Java.Lang.ICharSequence? errString)
             => _tcs.TrySetResult((false, null));
-        // 单次失败可重试
+        // 单次失败可重试，别把整个流程判死
         public override void OnAuthenticationFailed() { }
     }
 }

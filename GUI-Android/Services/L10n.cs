@@ -35,7 +35,6 @@ public static class L10n
         SettingsPage.InvalidateChoices();
     }
 
-    // 翻译单个串
     public static string T(string zh) => _lang switch
     {
         1 => L10nEn.Get(zh),

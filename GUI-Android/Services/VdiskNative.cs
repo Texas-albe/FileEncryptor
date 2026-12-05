@@ -53,7 +53,6 @@ internal static unsafe partial class VdiskNative
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_init(string library_dir);
 
-    // 建库并指定
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_init_ex(string library_dir, int mode, int compress_policy);
 
@@ -75,7 +74,7 @@ internal static unsafe partial class VdiskNative
     [LibraryImport(Lib)]
     internal static partial int vdisk_unlock(IntPtr h, byte* passphrase, int use_recovery);
 
-    // 只读口令校验
+    // 只读口令校验（局域网共享用）：仅与当前已解锁会话的主密码做常数时间比对，
     [LibraryImport(Lib)]
     internal static partial int vdisk_verify_password(IntPtr h, byte* passphrase, int use_recovery);
 
@@ -101,13 +100,11 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_reindex_ex(IntPtr h, string root,
         IntPtr progress, IntPtr user, IntPtr cancel, IntPtr cancelUser);
 
-    // 索引是否处于「损
     [LibraryImport(Lib)]
     internal static partial int vdisk_index_damaged(IntPtr h);
 
     // 目录枚举
     // 第一段
-    // 第二段 调用方分
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_readdir(IntPtr h, string vpath,
         IntPtr out_entries, ulong* out_count);
@@ -116,7 +113,6 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_getattr(IntPtr h, string vpath,
         ulong* out_size, ulong* out_mtime, byte* out_is_dir);
 
-    // 读写
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_read_file(IntPtr h, string vpath,
         ulong offset, byte* out_buf, ulong* len);
@@ -125,7 +121,6 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_write_file(IntPtr h, string vpath,
         ulong offset, byte* in_buf, ulong len);
 
-    // 创建 / 删除 / 截断 / 重
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_create_file(IntPtr h, string vpath);
 
@@ -137,8 +132,6 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_copy_file(IntPtr h, string from, string to,
         IntPtr progress, IntPtr user, IntPtr cancel, IntPtr cancelUser);
 
-    // 复制增强版
-    // 新符号，不改既有
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_copy_file_ex(IntPtr h, string from, string to,
         int rewriteName, IntPtr progress, IntPtr user, IntPtr cancel, IntPtr cancelUser);
@@ -165,7 +158,6 @@ internal static unsafe partial class VdiskNative
     [LibraryImport(Lib)]
     internal static partial IntPtr vdisk_strerror(int status);
 
-    // M4 恢复密钥
     [LibraryImport(Lib)]
     internal static partial int vdisk_recovery_gen(byte* out_code, ulong code_cap);
 
@@ -179,7 +171,6 @@ internal static unsafe partial class VdiskNative
     [LibraryImport(Lib)]
     internal static partial int vdisk_recovery_remove(IntPtr h);
 
-    // M5 空闲超
     [LibraryImport(Lib)]
     internal static partial int vdisk_set_idle_timeout(IntPtr h, uint seconds);
 
@@ -197,32 +188,27 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_stat_space_ex(IntPtr h, ulong* out_used,
         ulong* out_trash, ulong* out_total);
 
-    // 保留命名空间查
     [LibraryImport(Lib)]
     internal static partial IntPtr vdisk_reserved_name();
 
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_is_reserved_path(string vpath);
 
-    // M5+ 忙闲续期
     [LibraryImport(Lib)]
     internal static partial void vdisk_note_activity(IntPtr h);
 
     [LibraryImport(Lib)]
     internal static partial ulong vdisk_index_stamp(IntPtr h);
 
-    // 流式导入/导出
     // progress 传静态 thunk
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_import_fd(IntPtr h, string vpath,
         int in_fd, IntPtr progress, IntPtr user);
 
-    // 单次导入覆盖算
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int vdisk_import_fd_ex(IntPtr h, string vpath, int in_fd,
         IntPtr progress, IntPtr user, int mode, int compress_policy);
 
-    // 批量并行导入
     // vpath 为 UTF-8
     [StructLayout(LayoutKind.Sequential)]
     internal struct VDiskImportItemNative
@@ -231,7 +217,6 @@ internal static unsafe partial class VdiskNative
         public int InFd;
     }
 
-    // 单项完成回调
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void ItemDoneThunk(nuint index, int st, IntPtr user);
 
@@ -250,13 +235,11 @@ internal static unsafe partial class VdiskNative
         nuint count, IntPtr progress, IntPtr user, int* results, IntPtr done, IntPtr doneUser,
         IntPtr cancel, IntPtr cancelUser, uint flags);
 
-    // 本批显式指定算
     [LibraryImport(Lib)]
     internal static unsafe partial int vdisk_import_many_ex_mode(IntPtr h, VDiskImportItemNative* items,
         nuint count, IntPtr progress, IntPtr user, int* results, IntPtr done, IntPtr doneUser,
         IntPtr cancel, IntPtr cancelUser, uint flags, int mode, int compressPolicy);
 
-    // 逐项进度回调
     // 实现只允许
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void ItemProgressThunk(nuint index, ulong done, ulong total, IntPtr user);
@@ -284,7 +267,7 @@ internal static unsafe partial class VdiskNative
     internal static partial int vdisk_export_fd(IntPtr h, string vpath,
         int out_fd, IntPtr progress, IntPtr user);
 
-    // 全库完整性自检
+    // 全库完整性自检：逐文件 verify_ptd（只验不解、不落盘）+ 索引/盘面交叉核对。
     [StructLayout(LayoutKind.Sequential)]
     internal struct VDiskCheckResultNative
     {
@@ -300,11 +283,9 @@ internal static unsafe partial class VdiskNative
     internal static unsafe partial int vdisk_check_library(IntPtr h, VDiskCheckResultNative* outResult,
         IntPtr progress, IntPtr user, IntPtr cancel, IntPtr cancelUser);
 
-    // 逐项文件名字回
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void NameThunk(IntPtr vpath, IntPtr user);
 
-    // 自检增强版
     [LibraryImport(Lib)]
     internal static unsafe partial int vdisk_check_library_ex(IntPtr h, VDiskCheckResultNative* outResult,
         IntPtr progress, IntPtr user, IntPtr onFile, IntPtr nameUser, IntPtr cancel, IntPtr cancelUser);

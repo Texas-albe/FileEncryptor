@@ -9,7 +9,7 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- ===== 语义色 =====
+            <!-- 语义色
                  只放系统调色板没有、但业务需要明确区分的少数几个语义色。
                  Light / Dark 成对，取色沿用 WinUI 系统色（SystemFillColorSuccess / Critical / Caution）。 -->
             <ResourceDictionary.ThemeDictionaries>
@@ -36,7 +36,17 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-            <!-- ===== 文字层级 =====
+            <!-- 滚动条轨道。系统默认给轨道铺一层应用内 Acrylic，铺在窗口底材质上就是一条实色杠，
+                 材质到滑块那儿就断了，改透明跟着底下的材质走。
+                 必须写在 ThemeDictionaries 外面，控件模板里是静态查找，只放主题字典盖不住 -->
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="Transparent" />
+
+            <!-- 文字层级
                  直接基于 WinUI 自带排版样式，字号/字重跟随系统规范。 -->
             <Style x:Key="AppPageTitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}" />
             <Style x:Key="AppSectionHeaderTextStyle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
@@ -58,20 +68,21 @@
                 <Setter Property="Foreground" Value="{ThemeResource AppTextSecondaryBrush}" />
             </Style>
 
-            <!-- ===== 表面 =====
+            <!-- 表面
                  圆角沿用 WinUI 卡片规范（8），描边/底色全部走系统主题画刷。 -->
             <Style x:Key="AppCardBorderStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="16" />
+                <!-- 卡片内容离边框 12px：紧一点，列表和按钮才贴得住框边沿 -->
+                <Setter Property="Padding" Value="12" />
             </Style>
             <Style x:Key="AppInsetBorderStyle" TargetType="Border" BasedOn="{StaticResource AppCardBorderStyle}">
                 <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
             </Style>
 
-            <!-- ===== 按钮层级 =====
+            <!-- 按钮层级
                  主要操作走系统强调色（AccentButtonStyle）；危险操作用描边+告警色，绝不占主按钮。 -->
             <Style x:Key="AppPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
                 <Setter Property="MinWidth" Value="96" />

@@ -4,6 +4,11 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## 2026-11-29
+
+### Removed
+- **删掉 `--sig-url` 与 JSON 里的 `sig_url`**：这条链路当时只留了接口，签名校验并没有实现 —— 仓库发布产物走的是 Authenticode（见 `scripts/sign_artifacts.py`），release 里从来没有 `.minisig` 资产，也没有内置 minisign 公钥，代码遇到 `sig_url` 只是打一句 warning 就照装不误。与其留个看着像在校验、实际没校验的开关，不如整条去掉。安装包的完整性现在只由 release 资产的 `digest` 字段（SHA-256）把关，摘要缺失一律拒绝安装。
+
 ## 2026-11-14
 
 ### Changed
@@ -89,3 +94,99 @@
 ### Validation
 - `--check` 三场景：qt/windows（无更新/有更新）、winui/windows（命中 .msi）全部正确，SHA256 与 size/ETag 提取无误。
 - `--update` 真实下载 CLI 资产（约 2.7 MB）与 GUI 资产（约 24 MB）落盘，独立复算 SHA256 与 `--sha256` 校验通过；喂入错误哈希时正确报 `sha256_mismatch`。
+
+---
+
+## English Version
+
+# ChangeLog - FileEncryptor Updater
+
+This file records important changes to the FileEncryptor automatic updater (a standalone command-line tool). This tool **carries no version number** (the "current version" is supplied by the caller via `--current`), so this file is organized by date.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/).
+
+## 2026-11-14
+
+### Changed
+- **Dependency directory renamed `third_party` → `Third Party`**: The paths used by `add_subdirectory` to bring in the bundled curl and headers were updated accordingly; since the directory name contains a space, quotes were added to both paths. Other references within the repository were updated as well; old paths in historical changelog entries are left untouched.
+- **Included in the Windows one-click build**: The updater is produced in the same configure / build batch as the CLI, and the artifact is collected with the release directory. Build helper scripts are not committed to the repository; on a different machine you need to provide them yourself.
+
+## 2026-10-03
+
+### Changed
+- **HTTPS only**: Previously plaintext `http` was also allowed, which left the door open for downgrade attacks — now only encrypted connections are used.
+- **Each redirect target re-checked**: Downloads must follow GitHub's 302 redirects, and following them is not subject to the whitelist, so a file could be pulled in even if redirected elsewhere mid-way. Now the whitelist is re-verified at every hop.
+
+### Fixed
+- **HTTPS no longer always fails**: On Windows, Schannel would fail the handshake outright when it could not obtain certificate revocation status (symptom: both update checks and downloads reporting `network_failed`), because the network environment blocked the distribution point of the revocation list. Switched to a "best effort" mode: when the list cannot be fetched, allow it through; when revocation can be checked and the certificate is revoked, still reject.
+- **No longer fails entirely when the certificate revocation site is unreachable**: The previous item only implemented "best effort", but in practice the system still failed the handshake outright when the revocation list could not be fetched, and update checks and downloads still reported `network_failed`. Now, upon such a handshake failure, it automatically retries once, skipping only the step of "whether this certificate has been revoked" — certificate chain and domain-name verification remain in force, and the interface explicitly indicates that this relaxation was applied.
+- **Downloads and checks use the same determination**: Previously only update checks would retry, not downloads, so the same network fault manifested as "a new version can be found but cannot be downloaded".
+- **No installation without a verification digest**: When the caller did not supply the expected SHA256, integrity verification was previously skipped entirely. Now a missing digest is always rejected for installation — anyone able to modify the response could bypass it simply by removing the digest.
+- **Automatically inherits the system proxy**: When `--proxy` is not explicitly passed, the proxy is read from system settings and used automatically; an explicitly passed proxy always takes precedence. Update checks and downloads share the same logic, so the situation of "a new version can be found but cannot be downloaded" does not occur.
+
+## 2026-10-02
+
+### Added
+- **`--size` parameter**: When the caller supplies the asset size, the actual file size is checked after download completes, preventing a truncated file from being treated as an installer package.
+- **`--proxy` parameter**: When the proxy is unreachable, it now clearly reports whether the proxy cannot be connected to or requires authentication, along with the proxy address, so environments using a proxy no longer have to guess.
+- **Failure messages include the specific reason**: The `detail` field of `download_failed` gives curl's explanation and the HTTP status code, so the interface can display exactly which step went wrong.
+
+### Changed
+- **Windows now uses the system certificate store**: Accessing GitHub no longer depends on an external CA bundle; the system certificates are read directly, so update checks work right after installation. The link dependency on the static OpenSSL library was also removed.
+- **Timeouts added to network requests**: Connect times out at 15 seconds and the overall request at 30 seconds, so the interface no longer spins indefinitely; downloads use the rule "below 4 KB/s for 60 seconds is considered a stalled transfer", so large transfers are not cut off by the overall timeout.
+- **Check failures reveal their type**: Network unreachable, DNS resolution failure, check timeout, certificate verification failure, rate limiting, and no matching version found each have their own message, instead of all returning a blanket `network_failed`.
+- **Status code checked before writing download to disk**: Only 200 / 206 count as success; pages returned with 403 or 404 are no longer written to disk as an installer package, and the size is checked after writing.
+- **Asset matching relaxed**: Automatic identification by framework and platform; both Qt and WinUI Windows artifacts (MSI and standalone exe) can be selected, and matching is case-insensitive.
+- **Download redirect domain added to the whitelist**: GitHub release assets now 302 to `release-assets.githubusercontent.com`, which has been allowed as well, but only GitHub-related domains are permitted.
+- **Alternative tag formats are recognized**: When the GUI version number cannot be parsed, it falls back to extracting the version number from the tag; formats such as `GUI-Qt-2.1.0` and `gui-2.1.0` are recognized and no longer misjudged as "already up to date".
+- **Resume progress calculated against the full size**: When resuming, Content-Length only contains the remaining portion; the progress bar's total length is computed against the full size, so the readout no longer jumps.
+- **Updater included in the release**: The build script compiles the updater and copies it into both GUIs' runtime directories, so "Check for Updates" works right after installation.
+- **Linux installer package contains only the updater itself**: Previously packaging would install libcurl's header files and man pages into the system as well, resulting in an extra `curl-config` and hundreds of man pages being installed for no reason; now DEB/RPM install only `/usr/bin/Updater`, reducing the size from about 8.6 MB to 2.7 MB.
+
+### Removed
+- **`--restart-cmd` removed**: This parameter was never actually implemented; keeping it could give the impression that the application restarts automatically after an update.
+
+## 2026-10-01
+
+### Fixed
+- **Windows SDK toolchain path inference**: `cmake/openssl_windows.cmake` now correctly locates `rc.exe` and the INCLUDE / LIB of the corresponding SDK version, so configure no longer aborts because `rc.exe` cannot be found. `-DFE_RC_EXECUTABLE=<rc.exe>` can override it (for individual SDKs without a bin directory).
+- **OpenSSL static library prefix changed to repository-level shared** (`<Updater>/out/openssl`): New build directories directly reuse already-built static libraries, reducing the first VS configure from about 30 minutes to 30 seconds. A different prefix can be specified with `-DFE_OSSL_PREFIX=`.
+
+### Security
+- **Access scope narrowed to "GitHub only"**: The API address of `--check` and the `--url` / `--sig-url` of `--update` are validated for host before any request is made, allowing only the four hosts `github.com` / `api.github.com` / `objects.githubusercontent.com` / `codeload.github.com` and only `http(s)`; hosts outside the whitelist cause an immediate error exit with `host_not_allowed`, establishing no connection at all. Host matching is **exact** (no suffix fuzzy matching, so addresses using a borrowed domain cannot bypass it), and URL credentials and ports are stripped. Redirects initiated by GitHub itself (release assets jumping to `objects.githubusercontent.com`) are unaffected. An `--allow-any-host` switch is also available for debugging; do not include it in production distributions.
+
+### Added
+- **Visual Studio support**: Added `CMakePresets.json` (aligned with CLI/GUI conventions), including the `x64-Release`/`x64-Debug` (Visual Studio 18 2026 generator), `windows-release/debug` (Ninja), `linux-release/debug`, and `macos-release` presets.
+- **Automatic VS+WSL packaging**: Added `cmake/package_linux.cmake`, invoked by the main target's POST_BUILD, which automatically generates DEB/RPM into `out/packages` after the build.
+
+### Changed
+- **Static linking**: The `base` preset in `CMakePresets.json` explicitly declares `BUILD_SHARED_LIBS=OFF`, consistent with `BUILD_SHARED_LIBS OFF` + `CURL_STATICLIB` + the bundled source in `CMakeLists.txt`; the statically linked `libcurl` has been verified to be included in `Updater.exe`.
+- **`/EHsc` added for MSVC**: Aligned with CLI/GUI, eliminating the C4530 warning when using `std::ofstream`.
+
+### Fixed
+- **Windows switched to static OpenSSL (symmetric with Linux)**: The TLS backend was changed from Schannel to `CURL_USE_OPENSSL`, and OpenSSL is built from `third_party/openssl` source into `libcrypto.lib`/`libssl.lib` (`VC-WIN64A no-shared no-asm no-tests no-apps`), leaving the artifact with zero ssl/crypto DLL dependencies. `Updater/cmake/openssl_windows.cmake` automatically infers the MSVC/SDK environment and builds it (idempotent; `-DFE_OSSL_PREFIX` can be used for external reuse); the bundled curl path is unified to `third_party/curl`.
+  - Note: curl using the OpenSSL backend on Windows **does not read the Windows certificate store**; a CA bundle must be specified via `CURLOPT_CAINFO` (or `CURL_CAINFO` at build time), otherwise HTTPS on the target machine will report a certificate verification failure.
+- **VS target view and startup item**: Configuration names aligned with CLI/GUI as `x64-Release`/`x64-Debug`, with `architecture` using the string `"x64"`; `CMakeSettings.json` conflicted in name with the presets' `x64-Release` and was deleted, with build configurations unified through presets. `.vs/launch.vs.json` registers `Updater.exe` as the startup target; per-config `RUNTIME_OUTPUT_DIRECTORY` makes the exe consistently land in `bin\Updater.exe` (no more `bin\Release\`); bundled curl's targets are grouped into the `third_party/curl` folder so the target view no longer shows a long flat list of entries; its example programs (`BUILD_EXAMPLES` for curl) are also disabled, leaving `Updater.exe` as the only executable target.
+- **CMake target name unified to `Updater`**: The target name matches the output name (homogeneous with CLI/GUI), so the VS startup item can recognize `Updater.exe` properly.
+- **curl source path uses a repository-relative path**: In the WSL build environment the third-party library directory is provided via a symlink, and `CMakeLists.txt` contains no machine-specific absolute paths.
+- **Static linking of zstd / jitterentropy on Linux**: Ubuntu 26.04's `libcrypto.a` has zstd/jitterentropy built in, so curl's dependence on pkg-config (`CURL_USE_PKGCONFIG OFF`) and BROTLI/ZSTD auto-detection were disabled; before the static build, `OPENSSL_USE_STATIC_LIBS ON` is set and then `add_subdirectory(curl)` is called; the `INTERFACE_LINK_LIBRARIES` of the OpenSSL imported target are cleaned up, and the Updater then explicitly links the static libraries in order (`libzstd.a`, `libjitterentropy.a`, followed by Threads/dl). If a library is missing, configure reports the required development packages directly. `ldd` confirms the artifact has zero ssl/crypto/curl/zstd/jitter dynamic dependencies.
+
+## 2026-09-30
+
+### Added
+- **Initial implementation**: Landed the `Updates/009` automatic updater design — `--check` (queries GitHub latest release, matches assets by framework/platform, outputs JSON with SHA256/size/ETag/notes) and `--update` (download → size check → SHA-256 verification → install to a specified directory), with the process outputting JSON lines to stdout throughout; supports If-None-Match/ETag (304 indicates no change) and HTTP Range resume.
+- **Built-in minimal JSON parser** and **built-in pure C++17 SHA-256 implementation**: No third-party dependencies introduced; the SHA-256 was cross-checked against Python `hashlib` on real downloaded artifacts and matched.
+- **Minisign signature verification reserved**: The `--sig-url` interface is ready and is skipped automatically when the release has no `.minisig` asset yet.
+
+### Changed
+- **HTTP layer migrated from WinHTTP to libcurl**: Switched to statically linking the bundled `../third_party/curl` source (`CURL_STATICLIB`, with `BUILD_SHARED_LIBS=OFF` forcing a static library), Schannel as the TLS backend on Windows and OpenSSL on Linux; file operations switched to `std::filesystem`, SHA-256 no longer depends on BCrypt, and the tool can be built homogeneously on Windows / Linux.
+- **Forced IPv4 resolution** (`CURLOPT_IPRESOLVE_V4`): Fixed the failure to connect to the download CDN in environments without IPv6 routes (rc=7); a harmless restriction in environments that do have IPv6.
+- **Download progress throttling**: When a total size is available, a line is output for every ≥5% change in percentage; when no total size is available, output is based on intervals of bytes received, avoiding flooding the output chunk by chunk.
+
+### Fixed
+- **Residual dynamic linking**: After correcting the CMake configuration, `dumpbin /dependents` confirmed the artifact is a pure static single file with no `libcurl.dll` dependency.
+- **Path format**: README clarified that `--install-dir` must be given a native Windows / Linux path.
+
+### Validation
+- `--check` three scenarios: qt/windows (no update / update available), winui/windows (matching .msi) all correct, with SHA256 and size/ETag extraction accurate.
+- `--update` real downloads of the CLI artifact (about 2.7 MB) and GUI artifact (about 24 MB) landed on disk, independent recomputation of SHA256 passed the `--sha256` check; feeding a wrong hash correctly reported `sha256_mismatch`.

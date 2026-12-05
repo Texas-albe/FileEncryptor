@@ -20,7 +20,7 @@
                       Background="{ThemeResource LayerFillColorDefaultBrush}"
                       Padding="16,10"
                       Visibility="Collapsed">
-            <RichTextBlock x:Name="FrameOutput" FontFamily="Consolas" FontSize="12.5"
+            <RichTextBlock x:Name="FrameOutput" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei Mono, monospace" FontSize="12.5"
                            LineHeight="18" IsTextSelectionEnabled="True" TextWrapping="NoWrap">
                 <Paragraph x:Name="FrameParagraph" />
             </RichTextBlock>
@@ -35,7 +35,7 @@
             <!-- 右键菜单在构造函数里建：XAML 里给 MenuFlyoutItem 起 x:Name 会让
                  XamlCompiler 静默崩溃（exit 1、无日志），且菜单不在视觉树上，
                  LocalizeTree 也遍历不到，文案必须按当前语言现写 -->
-            <RichTextBlock x:Name="TerminalOutput" FontFamily="Consolas" FontSize="12.5"
+            <RichTextBlock x:Name="TerminalOutput" FontFamily="Consolas, Cascadia Mono, Microsoft YaHei Mono, monospace" FontSize="12.5"
                            LineHeight="18" IsTextSelectionEnabled="True" TextWrapping="Wrap">
                 <Paragraph x:Name="TerminalParagraph" />
             </RichTextBlock>

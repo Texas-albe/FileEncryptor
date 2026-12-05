@@ -19,7 +19,6 @@ public sealed partial class TaskHistoryDialog : ContentDialog
 
     public TaskHistoryDialog(List<TaskRecord> records)
     {
-        // 跟随用户
         RequestedTheme = App.Settings.Current.Theme switch
         {
             Services.AppTheme.Light => ElementTheme.Light,
@@ -32,7 +31,6 @@ public sealed partial class TaskHistoryDialog : ContentDialog
 
         var panel = new StackPanel { Spacing = 8, MaxHeight = 520 };
 
-        // 顶部操作栏
         var topBar = new Grid { ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } } };
         var countText = new TextBlock { Text = L10n.F("共 {0} 条记录", records.Count), VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeService.BrushFor("AppTextSecondaryBrush", RequestedTheme) };
         var clearBtn = new Button { Content = L10n.T("清空全部"), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Right, Style = ThemeService.StyleFor("AppDangerButtonStyle") };
@@ -70,7 +68,6 @@ public sealed partial class TaskHistoryDialog : ContentDialog
                     Text = L10n.F("输入 {0} 个，{1}，耗时 {2}", r.InputCount, EtaEstimatorService.FormatBytes(r.TotalBytes), EtaEstimatorService.FormatDuration(r.DurationMs)),
                     FontSize = 12
                 });
-                // 右键菜单
                 var flyout = new MenuFlyout();
                 var delItem = new MenuFlyoutItem { Text = L10n.T("删除该记录") };
                 delItem.Click += (_, _) =>
@@ -88,8 +85,6 @@ public sealed partial class TaskHistoryDialog : ContentDialog
             _list.DoubleTapped += OnDoubleTapped;
             panel.Children.Add(_list);
         }
-        // M18
-        // 不必另找设置入
         var pathChk = new CheckBox
         {
             Content = L10n.T("任务历史保存完整路径"),

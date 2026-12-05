@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "share",
+    "title": {
+      "text": "递个纸条",
+      "text_en": "Pass a Note",
+      "text_ru": "Записка"
+    },
+    "description": {
+      "text": "生成一次独立分享密文",
+      "text_en": "Create a standalone encrypted share",
+      "text_ru": "Создать отдельный зашифрованный файл для передачи"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:share_created"
+    }
+  }
+}

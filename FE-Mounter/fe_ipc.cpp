@@ -1,5 +1,5 @@
 // fe_ipc
-// KEK/索引密钥/明文一
+// KEK/索引密钥/明文一律不出 holder 进程。密码 hex 编码走管道、用后清零。
 #include "fe_common.h"
 #include <cstdio>
 #include <cstring>
@@ -23,15 +23,13 @@ std::atomic<uint64_t> g_last_fg_activity_ms{0};   // M5 前台活动自动锁
 std::atomic<int64_t> g_suspend_until_ms{0};   // M8
 void        (*g_ipc_eject_hook)() = nullptr;
 
-// M6
 static std::mutex g_vdisk_call_mtx;
 std::mutex& fe_vdisk_call_mutex() { return g_vdisk_call_mtx; }
-// M7
 static std::mutex g_idle_decision_mtx;
 std::mutex& fe_idle_decision_mutex() { return g_idle_decision_mtx; }
 
 // 管道名派生
-// vault 路径构造哈希碰
+// vault 路径构造哈希碰撞、跨 vault 命中管道（标识符强度）。
 std::string ipc_pipe_name(const std::string& vault) {
     unsigned char h[crypto_generichash_BYTES_MIN];   // 16 字节
     crypto_generichash(h, sizeof h, (const unsigned char*)vault.data(), vault.size(), nullptr, 0);
@@ -42,7 +40,7 @@ std::string ipc_pipe_name(const std::string& vault) {
 #ifdef _WIN32
     return std::string("\\\\.\\pipe\\fe-") + buf;
 #else
-    // Linux
+    // Linux 控制面
     const char* xdg = getenv("XDG_RUNTIME_DIR");
     std::string base = (xdg && *xdg) ? std::string(xdg) : std::string("/tmp");
     return base + "/fe-" + buf + ".sock";
@@ -63,8 +61,7 @@ std::string hex_decode(const std::string& s) {
     return o;
 }
 
-// 解锁防暴破
-// 单 mounter 进程只服务一
+// 单 mounter 进程只服务一个 vault，全局计数即可。
 static constexpr int    kUnlockMaxFails = 5;
 static constexpr uint64_t kUnlockLockMs = 30000;   // 锁定 30s
 static std::atomic<int>      g_unlock_fails{0};
@@ -75,7 +72,6 @@ static uint64_t now_ms() {
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-// 是否处于暴破锁
 static bool unlock_blocked() {
     uint64_t until = g_unlock_lock_until.load();
     if (!until) return false;
@@ -93,14 +89,12 @@ static std::string do_unlock(const std::string& arg, int flags) {
     VDiskStatus st = g_ipc_v->unlock(*g_ipc_h, pass.c_str(), flags);
     sodium_memzero(pass.data(), pass.size());   // 用后即清
     if (st == VDISK_OK) {
-        // M7
         std::lock_guard<std::mutex> lk(fe_idle_decision_mutex());
         g_ipc_unlocked = true;
         g_suspend_until_ms.store(0, std::memory_order_relaxed);   // M8
         g_last_fg_activity_ms.store(now_ms(), std::memory_order_relaxed);   // 解锁即起算一
         g_unlock_fails.store(0);
         g_unlock_lock_until.store(0);
-        // M8
         if (g_ipc_v->set_idle_timeout) g_ipc_v->set_idle_timeout(*g_ipc_h, g_svc_idle);
         return "OK";
     }
@@ -111,12 +105,10 @@ static std::string do_unlock(const std::string& arg, int flags) {
 }
 
 static std::string ipc_dispatch(const std::string& req) {
-    // M6
     std::lock_guard<std::mutex> lk(fe_vdisk_call_mutex());
     size_t sp = req.find(' ');
     std::string cmd = (sp == std::string::npos) ? req : req.substr(0, sp);
     std::string arg = (sp == std::string::npos) ? "" : req.substr(sp + 1);
-    // 低危 C 组
     if (!g_ipc_v || !g_ipc_h || !*g_ipc_h) return "ERR nostate";
     VDiskApi& v = *g_ipc_v;
     if (cmd == "status") {
@@ -135,7 +127,6 @@ static std::string ipc_dispatch(const std::string& req) {
         g_ipc_unlocked = false;
         g_suspend_until_ms.store(0, std::memory_order_relaxed);   // M8
         g_last_fg_activity_ms.store(0, std::memory_order_relaxed);   // 锁态不计
-        // M8
         if (v.set_idle_timeout) v.set_idle_timeout(*g_ipc_h, g_svc_idle);
         return "OK";
     }
@@ -146,23 +137,19 @@ static std::string ipc_dispatch(const std::string& req) {
         VDiskStatus st = v.reindex(*g_ipc_h, nullptr);
         return (st == VDISK_OK) ? "OK" : "ERR io";
     }
-    // M4
     if (cmd == "unlockr") {
         return do_unlock(arg, 1);
     }
-    // M5
     if (cmd == "idle") {
         if (!v.set_idle_timeout) return "ERR unsupported";
         uint32_t sec = (uint32_t)strtoul(arg.c_str(), nullptr, 10);
         g_svc_idle = sec;   // 与 watchdog 同步
         g_last_fg_activity_ms.store(now_ms(), std::memory_order_relaxed);   // 改超时即重新起
-        // M8
         int64_t sus = g_suspend_until_ms.load(std::memory_order_relaxed);
         if (sus > (int64_t)now_ms()) return "OK";
         if (v.set_idle_timeout(*g_ipc_h, sec) != VDISK_OK) return "ERR io";
         return "OK";
     }
-    // M5
     if (cmd == "cache") {
         if (!v.set_read_cache) return "ERR unsupported";
         size_t sp2 = arg.find(' ');
@@ -182,7 +169,6 @@ static std::string ipc_dispatch(const std::string& req) {
         }
         return "OK";
     }
-    // M8
     if (cmd == "suspend") {
         if (!g_ipc_unlocked.load()) return "ERR locked";   // 锁态无可暂停
         long minutes = strtol(arg.c_str(), nullptr, 10);
@@ -197,9 +183,7 @@ static std::string ipc_dispatch(const std::string& req) {
         g_suspend_until_ms.store((int64_t)now_ms() + (int64_t)minutes * 60000,
                                  std::memory_order_relaxed);
         g_last_fg_activity_ms.store(now_ms(), std::memory_order_relaxed);   // 暂停期间持续刷
-        // 关键
-        // 自行超时锁定
-        // 「设了暂时不锁定
+        // 关键：暂停期间自己别超时锁定
         if (v.set_idle_timeout) v.set_idle_timeout(*g_ipc_h, 0);
         return "OK suspend=" + std::to_string(minutes);
     }
@@ -207,9 +191,7 @@ static std::string ipc_dispatch(const std::string& req) {
 }
 
 #if defined(_WIN32)
-// 管道 ACL 限「当前用户 + SYSTEM +
-// 服务
-// 口径对齐 Linux 侧 0700 +
+// 口径对齐 Linux 侧 0700
 static PSECURITY_DESCRIPTOR ipc_pipe_sd() {
     static PSECURITY_DESCRIPTOR cached = nullptr;
     if (!cached) {
@@ -240,10 +222,10 @@ static PSECURITY_DESCRIPTOR ipc_pipe_sd() {
     return cached;
 }
 
-// 客户端身份校验
+// 客户端身份校验：管道名可被同机任何人猜到，必须确认对端身份。
 // 规则
-// 拿不到客户端 token
-// 校验 token 是否隶属于
+// 拿不到客户端 token 时保守拒绝——宁可不服务，也不给未验证方开解锁口。
+// 校验 token 是否隶属于某已知别名组（如 Administrators），用于放行服务场景下的管理员 GUI 客户端。
 static bool token_in_group(HANDLE tok, const wchar_t* groupSidStr) {
     if (!tok) return false;
     PSID gsid = nullptr;
@@ -302,8 +284,6 @@ static bool ipc_client_allowed(HANDLE pipe) {
 void ipc_server_thread() {
     std::string name = ipc_pipe_name(g_ipc_vault);
     PSECURITY_DESCRIPTOR sd = ipc_pipe_sd();
-    // P0-4 失败关闭
-    // 旧行
     if (!sd) {
         fprintf(stderr, "[fe] ipc: restricted security descriptor unavailable, refusing to serve\n");
         return;
@@ -319,7 +299,6 @@ void ipc_server_thread() {
         if (pipe == INVALID_HANDLE_VALUE) break;
         if (ConnectNamedPipe(pipe, nullptr)) {
             if (ipc_client_allowed(pipe)) {
-                // M4 读超
                 DWORD mode = PIPE_READMODE_BYTE;
                 SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
                 OVERLAPPED ov; memset(&ov, 0, sizeof ov);
@@ -359,11 +338,10 @@ std::string ipc_call(const std::string& vault, const std::string& req) {
         0, nullptr, OPEN_EXISTING, 0, nullptr);
     if (pipe == INVALID_HANDLE_VALUE) return "ERR nopipe";
     DWORD w = 0; WriteFile(pipe, req.c_str(), (DWORD)req.size(), &w, nullptr);
-    // 读超
+    // 读超时：服务端无响应时不让 GUI 永久卡住
     char buf[4096]; DWORD n = 0; std::string resp;
     DWORD deadline = GetTickCount() + 5000;
     for (;;) {
-        // 低危 C 组
         if (!ReadFile(pipe, buf, sizeof(buf) - 1, &n, nullptr)) break;
         if (n > 0) { buf[n] = 0; resp = buf; break; }
         if (GetTickCount() > deadline) break;
@@ -373,8 +351,6 @@ std::string ipc_call(const std::string& vault, const std::string& req) {
 }
 #else
 // Linux 控制面
-// 安全口径对齐 §5.1
-// 别的用户猜到路
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -401,7 +377,7 @@ void ipc_server_thread() {
     while (!g_ipc_stop.load()) {
         int fd = accept(srv, nullptr, nullptr);
         if (fd < 0) { if (errno == EINTR) continue; break; }
-        // 同 uid 校验
+        // 同 uid 校验：拒绝其它用户进程
         ucred cr; socklen_t crl = sizeof cr;
         bool same_user = (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &crl) == 0) &&
                          (cr.uid == getuid());

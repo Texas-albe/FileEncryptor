@@ -41,11 +41,23 @@
 
     <!-- 自定义操作：静默安装捆绑的 WinFSP（msiexec /i）。安排在 InstallFiles 之后
          （事务内、InstallFinalize 之前，满足 ICE77），此时 redist\winfsp MSI 已落盘。
-         用 asyncNoWait + ping 延迟，让 msiexec 在主安装提交、释放 MSI 互斥锁后才真正
-         启动，规避「另一安装正在进行」。/norestart 不强制重启。Impersonate=no 以 SYSTEM 提权安装。 -->
+         延迟几秒再起，让 msiexec 在主安装提交、释放 MSI 互斥锁后才真正
+         启动，规避「另一安装正在进行」。/norestart 不强制重启。Impersonate=no 以 SYSTEM 提权安装。
+         走 powershell -WindowStyle Hidden：直接用 cmd.exe 会在安装时弹一个可见控制台窗口
+         （实测 993x519，标题 C:\WINDOWS\system32\cmd.exe，盯着屏幕看得到）。 -->
     <CustomAction Id="InstallWinFsp"
                   Directory="REDISTDIR"
-                  ExeCommand="cmd.exe /c ping -n 6 127.0.0.1 &gt;nul &amp; msiexec.exe /i &quot;[REDISTDIR]winfsp-2.1.25156.msi&quot; /qn /norestart"
+                  ExeCommand="powershell.exe -WindowStyle Hidden -NoProfile -Command &quot;Start-Sleep -Seconds 6; Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','&quot;[REDISTDIR]winfsp-2.1.25156.msi&quot;','/qn','/norestart' -Wait&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="asyncNoWait" />
+
+    <!-- WinFSP 自带 bin\diag.bat 输出驱动/服务/DLL 诊断到日志。必须等上面的 WinFSP 安装
+         提交释放 MSI 互斥锁后再跑（多等几秒），SYSTEM 权限执行，结果落安装目录。
+         同样用隐藏的 powershell 跑，免得弹控制台窗口。 -->
+    <CustomAction Id="RunWinFspDiag"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="powershell.exe -WindowStyle Hidden -NoProfile -Command &quot;Start-Sleep -Seconds 14; if (Test-Path '[ProgramFilesFolder]WinFsp\bin\diag.bat') { &amp; cmd.exe /c '&quot;[ProgramFilesFolder]WinFsp\bin\diag.bat&quot; &gt;&quot;[INSTALLFOLDER]winfsp-diag.log&quot; 2&gt;&amp;1&quot;' }&quot;"
                   Execute="deferred"
                   Impersonate="no"
                   Return="asyncNoWait" />
@@ -56,16 +68,10 @@
          Return=ignore：目录被占用时清不掉也不让卸载失败。 -->
     <CustomAction Id="CleanInstallDir"
                   Directory="INSTALLFOLDER"
-                  ExeCommand="cmd.exe /c rd /s /q &quot;[INSTALLFOLDER]&quot;"
+                  ExeCommand="powershell.exe -WindowStyle Hidden -NoProfile -Command &quot;Remove-Item -LiteralPath '[INSTALLFOLDER]' -Recurse -Force -ErrorAction SilentlyContinue&quot;"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
-
-    <!-- 安装后启动 GUI（工作目录=安装目录） -->
-    <CustomAction Id="LaunchApp"
-                  Directory="INSTALLFOLDER"
-                  ExeCommand="[#MainExeFile]"
-                  Return="asyncNoWait" />
 
     <!-- 主程序：必装（Level=1+Absent=disallow） -->
     <Feature Id="MainFeature" Title="FileEncryptor GUI (WinUI)" Level="1"
@@ -111,7 +117,7 @@
 
     <InstallExecuteSequence>
       <Custom Action="InstallWinFsp" After="InstallFiles" Condition="&amp;WinFspFeature=3 AND NOT WINFSP_INSTALLED" />
-      <Custom Action="LaunchApp" After="InstallFinalize" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX=1 AND NOT Installed" />
+      <Custom Action="RunWinFspDiag" After="InstallWinFsp" Condition="&amp;WinFspFeature=3" />
       <!-- 仅真实卸载时清理安装目录（升级现场 UPGRADINGPRODUCTCODE 置位，旧产品卸载不得删目录） -->
       <Custom Action="CleanInstallDir" After="RemoveFiles" Condition="NOT UPGRADINGPRODUCTCODE AND REMOVE~=&quot;ALL&quot;" />
     </InstallExecuteSequence>

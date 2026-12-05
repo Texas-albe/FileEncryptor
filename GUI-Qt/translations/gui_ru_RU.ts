@@ -1583,9 +1583,9 @@
         <translation>Пароль шифрования</translation>
     </message>
     <message>
-        <location filename="../src/MainWindow.cpp" line="3040"/>
-        <source>--- 执行结束（退出码 %1） ---</source>
-        <translation>--- Выполнение завершено (код выхода %1) ---</translation>
+        <location filename="../src/MainWindow.cpp" line="3245"/>
+        <source>--- 执行结束（退出码 %1）：%2 ---</source>
+        <translation>--- Завершено (код выхода %1): %2 ---</translation>
     </message>
     <message>
         <location filename="../src/MainWindow.cpp" line="2392"/>
@@ -2017,6 +2017,41 @@
         <location filename="../src/MainWindow.cpp" line="251"/>
         <source>跟随系统</source>
         <translation>Как в системе</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="439"/>
+        <source>成功。</source>
+        <translation>Готово.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="440"/>
+        <source>失败（退出码 %1）。</source>
+        <translation>Ошибка (код выхода %1).</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="441"/>
+        <source>参数或用法有误（退出码 %1）。</source>
+        <translation>Неверные аргументы (код выхода %1).</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="442"/>
+        <source>口令或密钥不对（退出码 %1），密文也可能被改过。</source>
+        <translation>Неверный пароль или ключ (код выхода %1); шифротекст мог быть изменён.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="443"/>
+        <source>文件读写失败（退出码 %1），查一下路径、权限和磁盘空间。</source>
+        <translation>Ошибка ввода-вывода (код выхода %1); проверьте путь, права и свободное место.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="444"/>
+        <source>部分成功（退出码 %1），有一部分文件没处理成。</source>
+        <translation>Частично выполнено (код выхода %1); часть файлов не обработана.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="445"/>
+        <source>操作被中止（退出码 %1）。</source>
+        <translation>Операция отменена (код выхода %1).</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2636,113 @@
     <message>
         <source>检测到有调试器附加到本程序。若非你本人操作，请立即退出并检查系统安全；程序功能不受影响。</source>
         <translation>К программе подключён отладчик. Если это не вы, немедленно выйдите и проверьте безопасность системы. Функции программы не затрагиваются.</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsDialog</name>
+    <message>
+        <source>设置</source>
+        <translation>Настройки</translation>
+    </message>
+    <message>
+        <source>外观</source>
+        <translation>Внешний вид</translation>
+    </message>
+    <message>
+        <source>主题</source>
+        <translation>Тема</translation>
+    </message>
+    <message>
+        <source>浅色</source>
+        <translation>Светлая</translation>
+    </message>
+    <message>
+        <source>深色</source>
+        <translation>Тёмная</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <translation>Как в системе</translation>
+    </message>
+    <message>
+        <source>语言</source>
+        <translation>Язык</translation>
+    </message>
+    <message>
+        <source>切换后立即生效并重新锁定加密库。默认跟随系统。</source>
+        <translation>Применяется сразу и повторно блокирует хранилище. По умолчанию — язык системы.</translation>
+    </message>
+    <message>
+        <source>视图设置...</source>
+        <translation>Настройки вида...</translation>
+    </message>
+    <message>
+        <source>成就</source>
+        <translation>Достижения</translation>
+    </message>
+    <message>
+        <source>完成日常操作解锁成就，进度保存在本机。</source>
+        <translation>Достижения открываются за повседневные действия; прогресс хранится на этом устройстве.</translation>
+    </message>
+    <message>
+        <source>成就面板...</source>
+        <translation>Панель достижений...</translation>
+    </message>
+    <message>
+        <source>关于</source>
+        <translation>О программе</translation>
+    </message>
+    <message>
+        <source>本地文件加密工具：数据与密钥都在本机，不会上传。</source>
+        <translation>Локальный инструмент шифрования: данные и ключи остаются на устройстве и никуда не загружаются.</translation>
+    </message>
+    <message>
+        <source>检查更新...</source>
+        <translation>Проверить обновления...</translation>
+    </message>
+    <message>
+        <source>鸣谢...</source>
+        <translation>Благодарности...</translation>
+    </message>
+    <message>
+        <source>新手教程...</source>
+        <translation>Краткое руководство...</translation>
+    </message>
+    <message>
+        <source>README 摘要...</source>
+        <translation>Краткое описание README...</translation>
+    </message>
+    <message>
+        <source>诊断</source>
+        <translation>Диагностика</translation>
+    </message>
+    <message>
+        <source>审计日志用哈希链和外部锚点防篡改。</source>
+        <translation>Журнал аудита защищён цепочкой хэшей и внешними якорями от изменений.</translation>
+    </message>
+    <message>
+        <source>校验审计日志...</source>
+        <translation>Проверить журнал аудита...</translation>
+    </message>
+    <message>
+        <source>重新检测 CLI 程序</source>
+        <translation>Заново обнаружить программу CLI</translation>
+    </message>
+    <message>
+        <source>编辑 CLI 配置</source>
+        <translation>Редактировать конфигурацию CLI</translation>
+    </message>
+    <message>
+        <source>作者的小巧思</source>
+        <translation>Маленькие штучки автора</translation>
+    </message>
+    <message>
+        <source>音乐播放器...</source>
+        <translation>Музыкальный плеер...</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Закрыть</translation>
     </message>
 </context>
 </TS>

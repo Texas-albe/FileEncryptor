@@ -1,6 +1,5 @@
 ﻿// 局域网只读共享
 // 共享服务独立于
-// 开启前必弹安全
 using System.Threading;
 using FileEncryptorMobile.Services;
 using FileEncryptorMobile.Views;
@@ -20,7 +19,6 @@ public partial class LanSharePage : ContentPage
     private CancellationTokenSource? _cooldown;
     private bool _syncUi;
     // 开启意图
-    // 保证倒计时结束
     private int _stateGen;
     private int _warnGen;   // 当前警告层对应
 
@@ -33,6 +31,7 @@ public partial class LanSharePage : ContentPage
         _svc = LanShareService.Current;
         Subscribe();
         SyncShareUi();
+        DialogPageChrome.ApplyCard(this, modal: true);
     }
 
     protected override void OnAppearing()
@@ -50,7 +49,6 @@ public partial class LanSharePage : ContentPage
         base.OnDisappearing();
         VaultService.SessionLocked -= OnVaultLocked;
         Unsubscribe();
-        // 离开页面即作废
         _stateGen++;
         HideWarn();
         CancelCooldown();
@@ -262,8 +260,7 @@ public partial class LanSharePage : ContentPage
         try { c?.Cancel(); } catch { }
     }
 
-    // 警告弹窗内
-    // 期间取消警告层 /
+    // 期间取消警告层，不然用户以为共享还开着
     private async Task RunWarnCountdownAsync(int gen)
     {
         CancelCooldown();
@@ -291,7 +288,6 @@ public partial class LanSharePage : ContentPage
         }
     }
 
-    // 冷静期结束
     private async Task StartShareAsync(int gen)
     {
         try
@@ -405,7 +401,7 @@ public partial class LanSharePage : ContentPage
 
     private async void OnClose(object? sender, EventArgs e)
     {
-        // 关闭页面不停止
+        // 关闭页面不停止共享，任务继续跑
         await Navigation.PopModalAsync();
     }
 }

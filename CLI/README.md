@@ -3,7 +3,7 @@
 跨平台（Windows / Linux / macOS）文件加密命令行工具，基于 [libsodium](https://doc.libsodium.org/) 实现高强度、抗篡改、可续传的分块加密。
 
 - 磁盘文件格式默认版本 **v6**（可扩展加密容器；v4/v5 按需写出，v1~v6 全部可直接解密，旧文件无需重加密）。
-- 程序版本 **3.2.0**。
+- 程序版本 **3.3.0**。
 
 ---
 
@@ -78,8 +78,8 @@ rm -rf out/build/linux-release
 cmake --preset linux-release
 cmake --build --preset linux-release
 # 构建完成后自动：
-#   - 拷到 out/Ubuntu-26.04/build/linux-release/bin/FileEncryptorCLI-3.2.0-cmd-Linux
-#   - cpack 生成 out/packages/file-encryptor-cli-3.2.0-Linux.deb 和 .rpm
+#   - 拷到 out/Ubuntu-26.04/build/linux-release/bin/FileEncryptorCLI-3.3.0-cmd-Linux
+#   - cpack 生成 out/packages/file-encryptor-cli-3.3.0-Linux.deb 和 .rpm
 ```
 
 > 若系统中同时存在多个 libsodium（如 apt 旧版 + `/usr/local` 新版），可显式指定：
@@ -88,9 +88,9 @@ cmake --build --preset linux-release
 最终用户安装：
 
 ```bash
-sudo dpkg -i file-encryptor-cli-3.2.0-Linux.deb
+sudo dpkg -i file-encryptor-cli-3.3.0-Linux.deb
 # 或
-sudo rpm -ivh file-encryptor-cli-3.2.0-Linux.rpm
+sudo rpm -ivh file-encryptor-cli-3.3.0-Linux.rpm
 ```
 
 ### Windows（预编译 libsodium + MSVC）
@@ -269,6 +269,25 @@ ENCRYPTOR_KEY=@raw-key-material FileEncryptorCLI -d secret.docx.ptd -o ./out
 FileEncryptorCLI -bd ./encrypted_dir -o ./decrypted
 ```
 
+## 退出码
+
+脚本里判断成功只看 0，但**失败不止一种**，别再一律当成 1：
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 一般失败（没归到下面任何一类） |
+| 2 | 参数用法错（未知选项、缺必填、取值非法） |
+| 3 | 口令或密钥不对 / 密文认证失败 |
+| 4 | 文件读写失败（路径、权限、磁盘空间、目标已存在） |
+| 5 | 部分成功（一部分文件没处理成，其余成功） |
+| 6 | 用户中止 |
+
+两个容易踩的：
+
+- `--force-decrypt`（`-fd`）抢救出来的半成品算 **5**，不是 0。产物落在 `<输出名>.partial`，最终文件名不会被占，stderr 会打 `UNTRUSTED output`。口令对了重来即可，源密文没动。
+- 批量（`-be` / `-bd`）和入盘：只要有文件成功就算部分成功，报 **5**；一个都没成才是 **4**。
+
 ---
 
 ## YAML 配置（运维参数）
@@ -402,3 +421,431 @@ GUI 项目位于仓库同级目录 `../GUI-Qt/` 与 `../GUI-WinUI/`，编译产�
 - **打包发布**：把 `FileEncryptorGUI(.exe)` 与 `FileEncryptorCLI(.exe)` 放到同一目录，GUI 启动时会自动在同目录、env、PATH 中依次查找。
 
 详见 `../GUI-Qt/README.md` 与 `../GUI-WinUI/README.md`。
+
+---
+
+## English Version
+
+# FileEncryptor CLI
+
+A cross-platform (Windows / Linux / macOS) command-line file encryption tool, built on [libsodium](https://doc.libsodium.org/) to provide high-strength, tamper-resistant, resumable chunked encryption.
+
+- The default on-disk file format version is **v6** (extensible encrypted container; v4/v5 are written on demand; all of v1~v6 can be decrypted directly, and old files require no re-encryption).
+- Program version **3.3.0**.
+
+---
+
+## Project Positioning
+
+This project is the **standalone FileEncryptor CLI subproject**: it builds into `FileEncryptorCLI(.exe)`, with all encryption / decryption / resume / path-safety / YAML configuration logic statically linked into this executable, resulting in **zero external runtime dependencies** (both libsodium and yaml-cpp are compiled statically into the binary).
+
+The companion graphical user interface projects are located at `../GUI-Qt/` (Qt6, cross-platform) and `../GUI-WinUI/` (Windows WinUI3) — the GUI launches this CLI program via `QProcess` to perform the actual encryption and decryption, and does not itself link any encryption code.
+
+| Project | Artifact | Dependencies | Relationship |
+|---|---|---|---|
+| **This project** (CLI) | `FileEncryptorCLI(.exe)` | libsodium (static) + yaml-cpp (static) | Fully standalone, can be released independently |
+| `../GUI-Qt/`, `../GUI-WinUI/` (GUI) | `FileEncryptorGUI(.exe)` | Qt6 (static) / WinUI3 + this CLI as a runtime child process | GUI depends on CLI; CLI does not depend on GUI |
+
+> Why the GUI does not link this project's `core/` code directly: the official Qt6 builds only provide `/MD` (dynamic CRT), while the libsodium static library uses `/MT`, so the two CRTs conflict (LNK2038). The correct architecture is **process-level isolation**: the GUI launches this CLI exe via `QProcess`.
+
+---
+
+## Features
+
+- **Algorithms**
+  - `XChaCha20-Poly1305` (default, IETF variant) — requires no hardware acceleration, suitable for both mobile and server use.
+  - `AEGIS-256` — extremely high performance on CPUs with **AES-NI** support (AEAD with a 32-byte nonce / 32-byte tag).
+  - `AES-256-GCM` is used **only for decrypting legacy v1/v2 files**; it is no longer used for new encryption.
+  - `SM4-GCM` (`-m sm4`) — 16-byte key / 12-byte nonce / 16-byte tag, provided by OpenSSL and requiring OpenSSL to be enabled at build time.
+  - Asymmetric (`-m x25519` / `-m x448`) — a random DEK is wrapped via ECDH with the recipient public key (X25519 / X448) and written into the `.ptd` container; supports multiple recipients and requires no shared passphrase.
+- **Key derivation**: Argon2id (default `opslimit=4` / `memlimit=128 MB`), with parameters persisted in the file header so they can be strengthened losslessly in the future.
+- **Integrity protection**
+  - A fresh `salt` + `iv` is generated randomly for each file; the per-chunk `nonce = sodium_increment(iv)` increments chunk by chunk, eliminating nonce reuse.
+  - A **Blake2b** hash of the plaintext is written into the file header, then recomputed and compared after decryption for end-to-end integrity verification.
+  - The progress file `.progress` carries **HMAC-SHA512/256** authentication to prevent resume hijacking.
+  - Audit JSONL (optional, `FE_AUDIT_LOG`): protected mode uses an HMAC-SHA256 hash chain + monotonic sequence numbers + external anchors; `--audit-keygen` generates the key, `--audit-verify` verifies the first breakpoint, and `--audit-anchor` writes an anchor (WebDAV can be configured). The content remains plaintext — it only guarantees that tampering is detectable, not confidentiality. Strict mode (`--audit-strict` or `FE_AUDIT_STRICT=1`) refuses to fall back to a plaintext log when no audit key is present (init fails with exit code 4); the key file path can also be supplied via the `FE_AUDIT_KEY` environment variable.
+- **Resumable encryption / decryption**: after an interruption, rerunning continues from the interruption point (including algorithm/mode consistency checks; if the breakpoint is corrupted or the mode does not match, it safely restarts from the beginning).
+- **Batch processing**: supports recursive directory traversal, multi-threaded parallelism (concurrency configured via YAML `worker_threads`), source file deletion (`-de`), forced overwrite (`-y`), and resume (a rerun automatically continues from `.progress`).
+- **Defense against file-header tampering (v4 header HMAC security envelope)**: v4 appends a 32-byte `header_hmac` to the v3 header, using a "metadata authentication key" (derived separately from the master key domain, label `FE_header_auth_v4`) to independently authenticate the first 77 bytes of the file header (magic / version / mode / Argon2 parameters / salt / iv) with HMAC-SHA512/256. Tampering that replaces header fields such as salt / iv / mode is rejected on the decryption side (only a generic error is returned, with no detail leakage), making the file header a "security envelope".
+- **Key memory safety (RAII SecureBuffer)**: all passwords / keys / derived intermediate keys are held uniformly by `SecureBuffer` (the constructor calls `sodium_mlock` to lock pages; the destructor automatically calls `sodium_memzero` + `sodium_munlock`); copying is forbidden and moving is allowed (ownership transfer avoids double-zeroing), so no normal-return or exception-unwinding path ever leaves plaintext keys on the heap.
+- **Double protection for the resume progress file (anti-replay)**: the `.progress` HMAC additionally binds the "source file identity" via `compute_progress_binding` (normalized path + size + mtime), so a previously valid `.progress` cannot be replayed against a different file (any change in path / mtime / size causes an HMAC mismatch), while a legitimate interrupted resume still recovers normally.
+- **Precise error handling and information-leak protection (`-v`)**: by default (without `-v` and without DEBUG logging), all authentication failures (wrong passphrase / modified file header / plaintext hash mismatch / corrupted progress) return only a generic error; only `-v` exposes the specific reason on stderr.
+- **Path handling and resource-exhaustion defense**: `validate_io_paths` first calls `path_has_traversal` to reject any `..` component, then uses `normalize_path_lexical` (resolving `.` / `..` and unifying separators) for whitelist prefix and length comparisons; the new YAML setting `max_open_files` (default 256) caps the concurrent thread count at `max_open_files / 3` for batch / high-concurrency runs.
+- **File footer watermark (optional, `--watermark`, disabled by default)**: a record is appended to the end of the ciphertext containing a "machine fingerprint (MAC + motherboard serial number hash) + timestamp + random nonce + post-quantum signature (ML-DSA-65; RSA in classic mode)", which can be verified with the public key after a leak to trace its origin; the machine fingerprint contains no plaintext host identifier. See [File Footer Watermark](#file-footer-watermark---watermark).
+- **Post-quantum cryptography (enabled by default, `--pqc` / `--no-pqc`)**: asymmetric recipient keys become an "X25519 ‖ ML-KEM-768" hybrid key (quantum-resistant + classic fallback) and watermark signatures become ML-DSA-65; `--no-pqc` falls back to X25519/X448 + RSA. Old files and old key strings remain decryptable as usual. See [Post-Quantum Cryptography (PQC)](#post-quantum-cryptography-pqc).
+- **Output filename obfuscation (enabled by default since v1.7.0)**: encryption produces files named like `<16 hex digits>.<3 lowercase letters>.ptd`, with the original filename encrypted and appended to the end of the ciphertext (a `FENX` envelope), so multilingual filenames can be restored correctly; it can be disabled via YAML `obfuscate_names: false`.
+
+---
+
+## Dependencies
+
+- A **C++17** compiler (MSVC / g++ / Clang).
+- **CMake ≥ 3.15**.
+- **libsodium ≥ 1.0.19** (required for AEGIS-256; 1.0.22 or later recommended). A prebuilt library is included in the repository at `../Third Party/libsodium/` and CMake prefers it by default; a system installation (Linux distribution package / vcpkg) serves as a fallback. CMake validates the version during configuration and reports a clear error if it is too old.
+- **yaml-cpp** (YAML configuration parsing, required since v1.7.2). Source code and a prebuilt static library (/MT) are included in the repository at `../Third Party/yaml-cpp/` (`include/` + `src/` + `lib/yaml-cpp.lib`), which CMake prefers by default; a system installation may also be used (Linux `libyaml-cpp-dev`; on Windows, a standard layout or a path specified via `YAMLCPP_ROOT`).
+
+---
+
+## Building
+
+### Linux (producing self-contained DEB / RPM packages)
+
+libsodium is **statically linked** by default, so the resulting installation packages **require no third-party library downloads at install time**.
+
+```bash
+# 1) Install build and packaging tools (one time)
+sudo apt install cmake ninja-build pkg-config fakeroot rpm libyaml-cpp-dev
+#    libsodium must be >= 1.0.19; install from source to /usr/local (CMake prefers it):
+sudo apt remove libsodium-dev            # remove an old apt build first if present
+curl -sSL https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz | tar xz
+cd libsodium-1.0.22 && ./configure && make -j && sudo make install
+sudo ldconfig
+
+# 2) Configure + build (clear the old build dir first to avoid stale artifacts)
+rm -rf out/build/linux-release
+cmake --preset linux-release
+cmake --build --preset linux-release
+# Automatically after the build:
+#   - copy to out/Ubuntu-26.04/build/linux-release/bin/FileEncryptorCLI-3.3.0-cmd-Linux
+#   - cpack produces out/packages/file-encryptor-cli-3.3.0-Linux.deb and .rpm
+```
+
+> If multiple libsodium installations exist on the system (e.g., an old apt version plus a newer one under `/usr/local`), you can specify one explicitly:
+> `cmake -S . -B build -DSODIUM_ROOT=/usr/local ...`
+
+End-user installation:
+
+```bash
+sudo dpkg -i file-encryptor-cli-3.3.0-Linux.deb
+# or
+sudo rpm -ivh file-encryptor-cli-3.3.0-Linux.rpm
+```
+
+### Windows (prebuilt libsodium + MSVC)
+
+The prebuilt package is included in the repository at **`../Third Party/libsodium/`**; CMake uses it directly by default, so no installation is needed.
+To use a different version, override it by passing `-DSODIUM_ROOT=<root directory>` (a relative path such as `../Third Party/libsodium` also works).
+CMake automatically locates the static library under `x64/Release/v143/static/` and performs static linking (no DLL required):
+
+```powershell
+# Option 1: Visual Studio "Open Folder" loads CMakePresets; pick windows-vs2026-release / windows-vs2026-debug
+# Option 2: command line (from a VS x64 Developer Command Prompt)
+cmake --preset windows-vs2026-release
+cmake --build --preset windows-vs2026-release --config Release
+# Artifact: out\build\windows-vs2026-release\bin\Release\FileEncryptorCLI.exe
+#     (libsodium + yaml-cpp embedded; single-file distribution)
+```
+
+- When static linking, CMake automatically switches the runtime library to `/MT` (static CRT), keeping it consistent with the libsodium static library
+  to avoid `LNK2038` CRT mismatches; it also defines `SODIUM_STATIC` to avoid unresolved `__imp_` symbols (`LNK2019`).
+- vcpkg can also be used: after `vcpkg install libsodium`, enable the vcpkg toolchain and CMake will locate it automatically during configuration.
+
+#### PGO (Profile-Guided Optimization, optional for MSVC)
+
+On top of the existing LTO (`/GL` + `/LTCG`), optimization based on training samples can be applied (two phases, same build directory):
+
+```powershell
+# Phase 1: instrumented build
+cmake -B out/build/pgo-windows -DFE_PGO=INSTRUMENT
+cmake --build out/build/pgo-windows
+# Run representative training workloads (encrypt and decrypt samples; common modes and compression levels)
+# -> out/build/pgo-windows/bin/ contains FileEncryptorCLI.pgd and training *.pgc files
+# Phase 2: reconfigure + relink in the same directory (merge .pgc at link time)
+cmake -B out/build/pgo-windows -DFE_PGO=OPTIMIZE
+cmake --build out/build/pgo-windows
+```
+
+Leaving `FE_PGO` empty disables it (the default); non-MSVC compilers do not support it and silently ignore it.
+Note that Phase 2 must reuse the Phase 1 build directory (`.pgd`/`.pgc` are adjacent under `bin/` by default).
+
+**Training data**: the project provides `scripts/pgo_train.ps1`, which performs 50 representative runs to simulate the real path of an ordinary user
+invoking the CLI via the GUI `QProcess` (the key is injected via stdin, and the arguments match `CliArgBuilder::buildArguments`).
+It covers high-frequency scenarios including single-file encryption/decryption (small / medium / large files), batch encryption/decryption (including filename restoration), zstd compression
+(multiple levels), AEGIS-256, asymmetric encryption, key management, rewrap, verify, and source-file disposition.
+The profile-optimized binary is about 2.59 MB (a normal Release is about 2.70 MB), with the core hot paths (KDF / AEAD / chunk loop)
+laid out and inlined according to profile guidance. The instrumented runtime requires `pgort140.dll` (CMake copies it next to the exe automatically).
+
+### macOS
+
+```bash
+brew install libsodium yaml-cpp cmake ninja
+cmake --preset macos-release
+cmake --build --preset macos-release
+# Artifact: out/build/macos-release/bin/FileEncryptorCLI
+```
+
+---
+
+## Usage
+
+```
+FileEncryptorCLI <action> <input paths...> [options]
+
+Actions:
+  File encryption / decryption:
+    -e                Encrypt a single file (default action, may be omitted)
+    -d                Decrypt a single file (input must be .ptd)
+    -be               Batch-encrypt directories / files
+    -bd               Batch-decrypt directories / files
+    -h / --help / -?  Display help
+  Key management (asymmetric):
+    -g                Randomly generate a key pair (use -x448 for X448) (public key -> stdout and <dir>/rage_public.txt, private key -> <dir>/rage_private.txt)
+    -G                Deterministically derive an X25519 key pair from a passphrase (Argon2id); same output as -g, plus <dir>/rage_derive_salt.txt
+    -Y                Recover and print the corresponding public key from a private key file (-k)
+    -L / --keylib     Manage the local key library: list | add | remove | show | pub | export
+    --salt <hex|file> Salt used by -G (16 bytes; random if omitted)
+  Read-only / operations:
+    -H / --info          Read-only view of ciphertext header metadata (version / algorithm / Argon2 parameters / salt / iv / plaintext hash / whether a filename envelope is present); does not decrypt or verify key correctness
+    -V / --verify        Integrity check (verify only, no decryption, no plaintext written to disk); symmetric mode uses a passphrase file, asymmetric mode (-m x25519/x448) uses an identity private key; prints OK on success and FAILED on failure
+    -R / --recover-name  Offline recovery of obfuscated filenames from a passphrase (for asymmetric mode, use an identity private key; a key string beginning with AGE-SECRET-KEY- / MLKEM1SEC- / X448SEC- is automatically treated as asymmetric) (prints the original name; with --rename, renames the .ptd in place to <original name>.ptd)
+    --watermark-extract  Read-only extraction of the watermark record (no passphrase needed): prints the machine fingerprint / fingerprint source / timestamp / nonce;
+                         with --wm-verify, also verifies the signature (exit code 0 on success, 1 on failure / no watermark)
+
+Options:
+  <input path>        Single file: one positional argument; batch: specified with -i <directory> (may be repeated)
+  -o <dir>           Output directory (default: same directory as the input)
+  -i <dir>           Batch input directory (may be repeated; only for -be/-bd)
+  -m <mode>          Encryption mode: xchacha20 (default) | aegis256 | aes-gcm | sm4 | x25519 | x448 (the last two are asymmetric)
+  -z / --compress    Enable per-chunk zstd compression for symmetric encryption (-e/-be) (on-disk format v5; without compression it remains v4).
+                     The default level is 1 when --compression-level is not explicitly given
+  --compression-level <N>, -cl <N>
+                     zstd compression level: 1..22 regular (higher is slower with better compression), -1..-5 fast tiers;
+                     specifying it alone enables compression; the decryption direction rejects it.
+                     Builds without zstd integration report an error and exit when compression is requested.
+                     Decryption needs no parameters: the format is detected from the ciphertext header and decompressed automatically; legacy formats (v1~v4) are unaffected.
+  -r <pub|file>      Recipient public key for asymmetric encryption: an age1... / X448-... public key string,
+                     or a public key file (one per line, with # comments / blank lines / a publickey: prefix supported)
+  -K <name>[,...]    Reference keys from the key library (managed with -L) by name, asymmetric mode only:
+                     for encryption, a comma-separated list of recipient names (can be combined with -r; duplicate public keys are deduplicated);
+                     for decryption, a single identity name (equivalent to -k <private key file in library>)
+  --key-stdin        Read the passphrase from stdin until EOF (binary-safe, symmetric mode only); the GUI uses this channel by default in symmetric mode
+  -de                Delete the source file after successful encryption (encryption only)
+  -y / --force       Overwrite an existing output (no further prompt)
+  -k <keyfile>       Read key material from a file (non-interactive; alternative: the ENCRYPTOR_KEY environment variable);
+                     for asymmetric decryption this file must be an identity private key file (AGE-SECRET-KEY-... / X448SEC-...)
+  -v / --verbose     Show detailed reasons for authentication failures (by default only a generic error is returned, to prevent information leakage)
+  --restore-name, -rn  Restore the full original filename during symmetric decryption (including batch); disabled by default, which keeps only the extension
+                    (disabling it saves one Argon2id KDF per file, significantly speeding up batch decryption)
+                    Asymmetric containers do not store a filename envelope, so an obfuscated original name cannot be recovered; this switch has no effect on them
+  --obfuscate-name, -on  Asymmetric only: obfuscate the output filename to <16 hex digits>.<obfuscated extension>.ptd.
+                    Note: asymmetric mode has no encrypted filename envelope, so once obfuscated the original filename is **unrecoverable**,
+                    which is why it must be enabled explicitly (it does not follow YAML obfuscate_names); when disabled, the output name is plaintext.
+  --sha256            After successful encryption, additionally generate a <out>.ptd.sha256 checksum receipt (hex SHA-256 of the ciphertext + filename);
+                     equivalent to the YAML switch write_sha256 (disabled by default), this option force-enables it for a single task.
+  --rename           Used with -R: rename the .ptd itself in place to <original name>.ptd (contents unchanged; refuses to overwrite if the target exists).
+  --as <name>        Used with -L add: the unique in-library name of the imported key
+  --alias <text>     Used with -L add: a display alias
+  --notes <text>     Used with -L add: a single-line note (stored in the index)
+  --watermark        Append a footer watermark when encrypting (disabled by default)
+  --no-watermark     Explicitly disable the watermark (default behavior)
+  --wm-sign <file>   Used with --watermark: an ML-DSA-65 private key PEM (RSA with --no-pqc) used to sign the watermark;
+                     if no private key is given, an unsigned record is written and encryption does not fail because of a missing private key
+  --wm-verify <file> Used with --watermark-extract: the corresponding public key PEM for signature verification (ML-DSA / RSA auto-detected)
+  --pqc              Use post-quantum cryptography (default, equivalent to omitting the flag)
+  --no-pqc           Classic algorithms: X25519/X448 recipients + RSA watermark signatures
+
+Key source priority (symmetric mode): -k key file > --key-stdin (stdin pipe) > ENCRYPTOR_KEY environment variable > interactive input (must be >=6 characters).
+Asymmetric mode: encryption uses -r recipient public key (a public key string or public key file); decryption uses -k <private key file> to pass the identity private key and **never uses the environment variable / stdin**.
+
+# Generate an X25519 key pair: the public key goes to stdout (can be redirected), the private key to a file
+FileEncryptorCLI -g -o ./keys > pubkey.txt
+
+# Derive a key pair from a passphrase (passed via stdin; the same passphrase + the same salt always yields the same key pair)
+FileEncryptorCLI -G -o ./keys --key-stdin > pubkey.txt
+# Re-derive the same key pair with an existing salt and the same passphrase (recoverable even if the private key file is lost)
+FileEncryptorCLI -G -o ./keys --key-stdin --salt ./keys/rage_derive_salt.txt
+
+# Recover a public key from a private key (the private key file is an FEPK1 encrypted container; requires FE_KEY_PASS / FE_KEY_FILE or interactive passphrase input)
+FE_KEY_PASS=... FileEncryptorCLI -Y -k ./keys/rage_private.txt
+
+# Asymmetric encryption: use a public key string directly or provide a public key file
+FileEncryptorCLI -e secret.docx -m x25519 -r age1... -o ./out
+FileEncryptorCLI -e secret.docx -m x25519 -r ./recipients.txt -o ./out
+
+# Decryption: the private key is passed as a file with -k (an FEPK1 encrypted container is also supported; see the -g notes for the passphrase source)
+FE_KEY_PASS=... FileEncryptorCLI -d secret.docx.ptd -m x25519 -k ./keys/rage_private.txt -o ./out
+
+# Key library: import / view / derive and cache public keys / use by name
+FileEncryptorCLI -L add ./keys/rage_private.txt --as backup --alias "异地备份" --notes "offsite"
+FileEncryptorCLI -L list
+FileEncryptorCLI -L pub backup                 # Derive and cache the public key (visible in the index)
+FileEncryptorCLI -e secret.docx -m x25519 -K backup -o ./out
+FileEncryptorCLI -d secret.docx.ptd -m x25519 -K backup -o ./out
+FileEncryptorCLI -L export backup ./out        # Export the FEPK1 encrypted material (forced Argon2id, decryptable across machines)
+FileEncryptorCLI -L export backup ./out --key-export-plain   # Explicitly export plaintext (for third-party tools such as age/rage)
+FileEncryptorCLI -L remove backup
+
+Resume: enabled automatically by default in both single-file (-e/-d) and batch (-be/-bd) modes; after an interruption, rerun the same command and, if a .progress file with the same name exists, it continues from the interruption point — no extra switch needed.
+```
+
+Examples:
+
+```bash
+# Interactively enter a passphrase and encrypt a single file (default XChaCha20)
+FileEncryptorCLI secret.docx
+
+# Batch-encrypt a directory with AEGIS-256 (concurrency set via worker_threads in fileencryptor.yaml), deleting the source on success
+FileEncryptorCLI -be ./docs -m aegis256 -de
+
+# Non-interactive encryption with a key file
+FileEncryptorCLI -e secret.docx -k ./key.bin -o ./out
+
+# Decrypt with an environment variable (using the same key material as the encryption above)
+ENCRYPTOR_KEY=@raw-key-material FileEncryptorCLI -d secret.docx.ptd -o ./out
+
+# Resume a decryption after an interruption (just rerun; resume is automatic)
+FileEncryptorCLI -bd ./encrypted_dir -o ./decrypted
+```
+
+## Exit Codes
+
+Scripts should test for 0 on success, but **failure is not a single value**:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Generic failure (not covered by any of the codes below) |
+| 2 | Bad usage (unknown option, missing argument, invalid value) |
+| 3 | Wrong passphrase or key / ciphertext authentication failed |
+| 4 | File I/O failure (path, permissions, disk space, target already exists) |
+| 5 | Partial success (some files were not processed, the rest succeeded) |
+| 6 | Cancelled by the user |
+
+Two that tend to trip people up:
+
+- `--force-decrypt` (`-fd`) salvages a partial plaintext, and that reports **5**, not 0. The bytes land in `<output>.partial`, the final output name stays free, and stderr prints `UNTRUSTED output`. The source ciphertext is untouched, so retrying with the right password just works.
+- Batch (`-be` / `-bd`) and vault import: as long as one file succeeded the run is partial and reports **5**; only a run where nothing succeeded reports **4**.
+
+---
+
+## YAML Configuration (Operational Parameters)
+
+All operational parameters are provided **only** via the configuration file and cannot be overridden by the CLI (see the design principle above). Copy `fileencryptor.yaml.example` to `fileencryptor.yaml` and place it in any of the following locations to take effect (highest priority first):
+
+1. The path pointed to by the `FILEENCRYPTOR_CONFIG` environment variable;
+2. The working directory (CWD, i.e., the directory from which the program is launched);
+3. The directory containing the executable;
+4. The user configuration directory (Windows `%APPDATA%\FileEncryptor\` / Linux `~/.config/FileEncryptor/`).
+
+Common settings (see the inline comments in the configuration file for details):
+
+| Setting | Default | Description |
+|---|---|---|
+| `log_file` | `""` | Empty = console progress only; non-empty = write to the specified file |
+| `log_level` | `INFO` | `ERROR` / `WARN` / `INFO` / `DEBUG` |
+| `worker_threads` | `0` | `0` = automatic (number of CPU cores) |
+| `max_open_files` | `256` | Upper limit on batch concurrency threads = `max_open_files / 3` (prevents handle exhaustion) |
+| `io_buffer_size` | `1MB` | Internal streaming buffer (1024-based; `512KB` / `2MB`, etc., are accepted) |
+| `max_speed` | `0` | Process-wide total throughput cap; `0` = unlimited; e.g., `10MB/s`, `1.5GB/s` |
+| `max_path_length` | `0` | UTF-8 byte-length limit; `0` = unlimited |
+| `path_whitelist_enabled` | `false` | Whether to enable the path whitelist |
+| `progress_rotation` | `true` | Back up `.progress` to `.progress.bak` before overwriting it |
+| `obfuscate_names` | `true` | Output filename obfuscation (v1.7.0+) |
+| `min_password_length` | `8` | Minimum passphrase length for interactive encryption / `-G` derivation (non-interactive key sources only get a ≥6 fallback) |
+| `min_password_classes` | `2` | Minimum number of character classes a passphrase must contain (uppercase / lowercase / digit / symbol); non-ASCII passphrases are allowed outright |
+| `kdf_preset` | `standard` | KDF strength for new ciphertexts: `fast` (ops3/mem64MB) / `standard` (ops4/mem128MB) / `strong` (ops6/mem512MB) |
+| `write_sha256` | `false` | Whether to generate a `<out>.ptd.sha256` checksum receipt by default after encryption |
+
+---
+
+## Release and Supply Chain
+
+- **`Dockerfile`**: a Debian-based multi-stage image that can build and run inside the container for reproducible CI.
+- **`scripts/build-release.sh`**: one-command production of **static binaries** and dependency-free `DEB`/`RPM` packages for all platforms.
+- **`scripts/sign-release.sh`**: generates `SHA256SUMS` for release artifacts and can sign them with GPG.
+
+---
+
+## Asymmetric Encryption (X25519 / X448)
+
+Asymmetric mode (`-m x25519` / `-m x448`) uses **hybrid encryption**: each file is encrypted with a random DEK, which is then wrapped with the recipient public key (X25519 or X448) into the recipient entry area of the `.ptd` v6 container. No passphrase needs to be shared with the other party — only public keys are exchanged; multiple recipients can be specified (each able to decrypt independently), and a single container may mix both curves. The underlying ECDH is performed by OpenSSL `EVP_PKEY`.
+
+- **Private keys fully encrypted (FEPK1)**: private key files written by `-g` / `-G` / `--wm-keygen` / `-L add` are always `FEPK1` encrypted containers (magic `FEPK1` + XChaCha20-Poly1305). On Windows the default is DPAPI CurrentUser (no passphrase, bound to the local machine and user); setting `FE_KEY_PASS` (a passphrase) or `FE_KEY_FILE` (a passphrase file, suitable for unattended CI) switches to Argon2id (3 ops / 64 MiB); both environment variables are erased from the process environment immediately after their first read (as with `ENCRYPTOR_KEY`), with the values retained only in an in-process memory cache; on Linux, without environment variables, the passphrase is entered interactively twice. The read side (`-k`, `--identity`, `-L add/pub/export`, `--wm` signing) automatically detects the format from the file header and decrypts accordingly; legacy plaintext private keys can still be read but trigger a warning recommending re-encryption. A wrong passphrase or a tampered file produces an explicit error (AEAD authentication failure).
+- **Key pair generation**: `-g` (use `-x448` to switch to X448) — the **public key is printed to stdout** (easy to redirect / pipe into `-r`), the **public key is also written to `-o <dir>/rage_public.txt`**, and the **private key is written to `-o <dir>/rage_private.txt`** (FEPK1-encrypted; overwrite protection applies to the same private key with the same name); all informational messages go to stderr so that stdout contains exactly one clean public-key line.
+- **Encryption**: pass the recipient public key with `-r <pub|file>` — either an `age1...` / `X448-...` string or a public key file (one per line, with blank lines / `#` comments / a `publickey:` prefix allowed); output is `<name>.ptd`.
+- **Decryption**: a private key file is **required**: `-k <private-key-file>` (contents are `AGE-SECRET-KEY-...` / `X448SEC-...`, with leading/trailing whitespace and newlines stripped automatically). Identity private keys are no longer passed via stdin and **never via environment variables**.
+
+### Key Derivation (`-G`) and Public Key Export (`-Y`)
+
+Both actions are purely local computations (Argon2id + X25519 + Bech32) and do not depend on whether asymmetric encryption is enabled.
+
+- **`-G` passphrase derivation**: `Argon2id(passphrase, salt) → 32 bytes → X25519 clamping → key pair`.
+  The output matches `-g` (public key to stdout, private key to `<dir>/rage_private.txt`), with an additional **`<dir>/rage_derive_salt.txt`** (the hex encoding of a 16-byte random salt).
+  **The same passphrase + the same salt always yield the same key pair**, so remembering the passphrase can replace storing the private key file; however, **the salt must be saved as well**, otherwise derivation cannot be repeated.
+  Pass the saved salt via `--salt <hex|file>` to reproduce it; the passphrase may come from `--key-stdin` (recommended; the GUI uses this channel), `-k <file>`, `ENCRYPTOR_KEY`, or interactive input (≥6 characters).
+  If a key file with the same name already exists, overwrite is refused unless `-y` is given.
+- **`-Y` public key export**: reads the `AGE-SECRET-KEY-...` from `-k <private-key-file>`, derives the `age1...` public key and prints it to stdout. Used when the private key is still available but the public key has been lost.
+- **Bech32 implementation note**: an age identity private key string is produced by `bech32_encode(HRP="AGE-SECRET-KEY-")` and then uppercased in full, but its **checksum is computed by expanding the lowercase HRP**. If the uppercase HRP is used for expansion, age rejects the string (`invalid Bech32 encoding`).
+
+### Key Library (`-L` / `-K`)
+
+A unified management layer for local age identities and recipient public keys, stored in the `keys/` subdirectory of the **user configuration directory** (on Windows, `%APPDATA%\FileEncryptor\keys`; on Linux, `~/.config/fileencryptor/keys`). The directory contains an index `library.yaml` (metadata only: name / type / alias / notes / creation time / cached public key) and one `<name>.key` material file per key. The GUI and CLI share the same layout, so keys imported from either side are immediately visible to the other.
+
+- **`-L add <keyfile> --as <name> [--alias ...] [--notes ...]`**: copies the material into the library and auto-detects its type from the contents (`AGE-SECRET-KEY-...` prefix means an identity, `age1...` means a recipient). When importing an identity, the corresponding public key is derived immediately and cached in the index, so later encryption no longer needs to touch the private key. Duplicate names are refused; after the material file is written, its permissions are tightened to owner-read-only.
+- **`-L list` / `-L show <name>`**: view library contents and entry details; key material is never printed and must be exported with `-L export`.
+- **`-L pub <name|file>`**: derives a public key from an identity private key and prints it; when the argument is a library name, the result is also cached in the index (`-K` encryption relies on this cache).
+- **`-L export <name> [directory]`**: copies a material file out of the library; overwrite is refused if a file with the same name already exists at the destination.
+- **`-L remove <name>`**: deletes the index entry and the material file.
+- **`-K <name>[,...]` for encryption**: resolves library entries to recipients by name (identity entries use the cached public key, recipient entries read the material file); can be combined with `-r`, with duplicate public keys automatically deduplicated.
+- **`-K <name>` for decryption**: equivalent to `-k <private-key-file-in-library>`, so scripted calls no longer need to spell out long paths.
+
+### OpenSSL Dependency
+
+X25519 / X448, ML-KEM-768, ML-DSA-65, and SM4-GCM are provided by statically linked OpenSSL (`Third Party/openssl/`). If OpenSSL is not found at build time, the build does not fail; `FE_WITH_OPENSSL` is left undefined, asymmetric and SM4-related calls return explicit errors, and `--features` reports `sm4=0` (when PQC is not explicitly tiered in `-features`, it is determined by OpenSSL availability; see [Post-Quantum Cryptography (PQC)](#post-quantum-cryptography-pqc)).
+
+---
+
+## Post-Quantum Cryptography (PQC)
+
+OpenSSL 4.x ships with ML-KEM / ML-DSA, which is **enabled by default** (equivalent to explicitly writing `--pqc`); `--no-pqc` falls back to classic algorithms.
+`--features` outputs `pqc=1` to indicate that the current build supports PQC; when `pqc=0`, `MLKEM1-` strings are rejected as invalid public keys.
+
+- **Recipient keys (X25519 ‖ ML-KEM-768)**: `RECIP_ALGO_MLKEM` (on-disk algorithm number 3). The public key is 1216 bytes and the private key 2432 bytes (= the 32-byte X25519 prefix ‖ the ML-KEM segment), with string prefixes `MLKEM1-` / `MLKEM1SEC-` + base64. During encapsulation, the ML-KEM side produces a shared secret and the X25519 side performs ECDH with an ephemeral key pair; the two 32-byte shared secrets are combined via HMAC-SHA256 to derive a KEK, which then wraps the DEK with XChaCha20-Poly1305 using a zero nonce; the decryption side unwraps in reverse, and the on-disk format only gains one extra ML-KEM encapsulation ciphertext segment.
+- **Watermark signatures (ML-DSA-65)**: `--wm-keygen <priv.pem>` generates a key pair in one step (public key to stdout), `--wm-sign` reads an ML-DSA-65 private key PEM by default, and an RSA private key can still be supplied with `--no-pqc`. The signature is about 3300 bytes long, the record length field is written according to the actual signature length, and the verifier automatically selects the algorithm based on the public key type.
+- **Compatibility**: `age1...` / `AGE-SECRET-KEY-...` (X25519) and `X448-` / `X448SEC-` (X448) work as-is; a single container can still mix multiple recipient types, and classic artifacts can either be re-encrypted with `--no-pqc` or decrypted as usual.
+
+```bash
+# Default: hybrid (quantum-resistant) key pair
+FileEncryptorCLI -g -o ./keys > pubkey.txt          # MLKEM1-... (public key 1216B)
+FileEncryptorCLI -Y -k ./keys/rage_private.txt      # Derive the public key from the hybrid private key
+
+# Classic: X25519 (with --no-pqc, the public key output by -g is age1...)
+FileEncryptorCLI -g --no-pqc -o ./keys > pubkey.txt
+```
+
+---
+
+## File Footer Watermark (--watermark)
+
+During encryption, a watermark record can be appended to the **end** of the ciphertext for post-leak traceability. It is **disabled by default** (enabled only with `--watermark`; `--no-watermark` disables it explicitly).
+
+- **Written at the end rather than the head**: the 256-byte fixed header is unchanged and the `header_hmac` coverage remains the same; `peek_name_footer_len` includes the length field in the total footer length, so decryption, `-H` inspection, and `-V` verification of watermarked files behave identically to files without a watermark. **The watermark is not part of payload authentication**, so removing the watermark area does not affect decryption (tamper resistance comes from the signature, not the integrity check).
+- **Machine fingerprint**: the `NIC MAC` and `motherboard serial number` are concatenated and the first 16 bytes of their Blake2b hash are taken (32 hex digits). On Windows the motherboard string comes from WMI `Win32_BaseBoard.SerialNumber`, falling back to the SMBIOS registry key on failure; on Linux it is read from `/sys/class/dmi/id/*`. If either source is missing, only that item is dropped (flags record whether the MAC / motherboard was found) and the fingerprint is still generated. The fingerprint contains no plaintext host identifier that could be recovered.
+- **Signing (`--wm-sign <ML-DSA-65 private key.pem>`)**: ML-DSA-65 by default; adding `--no-pqc` switches back to RSA-3072 (PKCS#1 v1.5 + SHA-256). The signed object is the SHA-256 digest of the 48-byte watermark record (including the signature length field, so changing a single byte of the fingerprint / timestamp / signature length causes verification to fail). **The private key is supplied explicitly by the caller** (the key pair can be reused long-term and hosted in an HSM / KMS; automatic first-time generation to disk is outside this tool's scope). **If no private key is given, only an unsigned record is written and encryption does not fail**.
+- **Viewing and verification**: `--watermark-extract <file>` reads only the footer and requires no passphrase; adding `--wm-verify <public key.pem>` performs signature verification (exit code 0 on success, 1 on verification failure or no watermark). Without a public key, only the contents are displayed (`signature: not checked`). The verifier selects the algorithm based on the actual public key type; verifying a file signed with `--no-pqc` using an ML-DSA public key also works.
+
+```bash
+# Generate a signing key pair (once)
+FileEncryptorCLI --wm-keygen wm_priv.pem > wm_pub.pem        # ML-DSA-65
+FileEncryptorCLI --wm-keygen wm_rsa.pem --no-pqc > wm_rsa_pub.pem
+
+# Encrypt with a signed watermark
+FileEncryptorCLI -e secret.txt -o . --watermark --wm-sign wm_priv.pem
+
+# Post-hoc traceability: verify the signature and view the machine fingerprint
+FileEncryptorCLI --watermark-extract secret.txt.ptd --wm-verify wm_pub.pem
+```
+
+Footer layout (from back to front): `[FENX magic + name_len][encrypted name envelope][watermark length 4B][watermark record + signature]`;
+the watermark length sits 4 bytes before the start of the encrypted name envelope, so the parser can locate the entire segment using only the last 8 bytes, without recomputing the ciphertext length.
+
+---
+
+## Collaboration with the GUI Projects
+
+The GUI projects are located in sibling directories of this repository at `../GUI-Qt/` and `../GUI-WinUI/`, and build into `FileEncryptorGUI(.exe)`. To let the GUI call this CLI properly:
+
+- **During development**: copy the `FileEncryptorCLI.exe` built by this project into the GUI project's build output directory (or set the `FILEENCRYPTOR_EXE` environment variable to the absolute path of the CLI exe).
+- **Packaging and release**: place `FileEncryptorGUI(.exe)` and `FileEncryptorCLI(.exe)` in the same directory; on startup, the GUI automatically searches the same directory, then the environment, then PATH, in that order.
+
+See `../GUI-Qt/README.md` and `../GUI-WinUI/README.md` for details.

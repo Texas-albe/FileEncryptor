@@ -1,4 +1,3 @@
-// 外部应用分享进
 using System.Collections.Generic;
 
 namespace FileEncryptorMobile.Services;

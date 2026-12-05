@@ -1,5 +1,3 @@
-// GitHub 更新检查
-// 预发布判定
 using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
@@ -30,7 +28,6 @@ public static class UpdateService
     // APK 名前缀
     private const string ApkPrefix = "com.yaoyingluo.fileencryptor";
 
-    // 标题取版本
     private static readonly Regex MobileVerRe = new(
         @"GUI[\s-]*\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+)?\s*_\s*(\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+)?)",
         RegexOptions.IgnoreCase);
@@ -77,7 +74,6 @@ public static class UpdateService
         var rel = root[0];
         string tag = rel.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
         string title = rel.TryGetProperty("name", out var nm) ? nm.GetString() ?? "" : "";
-        // 取安卓版本
         // 拒桌面端号
         string label = title.Length > 0 ? title : tag;
         info.Latest = ParseMobileVer(title);
@@ -213,10 +209,8 @@ public static class UpdateService
         return int.TryParse(m.Groups[2].Value, out int n) ? n : 0;
     }
 
-    // 预发布判定
     private static bool HasPreSuffix(string s) => PreRe.IsMatch(s);
 
-    // 取安卓版本
     private static string ParseMobileVer(string text)
     {
         var m = MobileVerRe.Match(text);

@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "pqc",
+    "title": {
+      "text": "量子防线",
+      "text_en": "Quantum Shield",
+      "text_ru": "Квантовый щит"
+    },
+    "description": {
+      "text": "启用后量子保护",
+      "text_en": "Turn on post-quantum protection",
+      "text_ru": "Включить постквантовую защиту"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:pqc_enabled"
+    }
+  }
+}

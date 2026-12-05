@@ -2,7 +2,9 @@
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <!-- net10.0：net8.0 的 LTS 支持已在 2026-11 到期。WinAppSDK 2.5.1 的托管资产
+         最低 net6.0-windows10.0.17763.0，net10.0 直接兼容，不用降版本迁就旧 SDK。 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>FileEncryptorGUI</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -16,9 +18,9 @@
     <EnableMsixTooling>true</EnableMsixTooling>
     <!-- 程序集版本与对外版本一致；同版本覆盖安装由 installer 的
          AllowSameVersionUpgrades="yes" 保证先卸后装。 -->
-    <AssemblyVersion>3.2.0.0</AssemblyVersion>
-    <FileVersion>3.2.0.0</FileVersion>
-    <Version>3.2.0</Version>
+    <AssemblyVersion>3.3.0.0</AssemblyVersion>
+    <FileVersion>3.3.0.0</FileVersion>
+    <Version>3.3.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -35,6 +37,11 @@
     <TrimMode Condition=" '$(Configuration)' == 'Release' ">partial</TrimMode>
     <!-- 只保留英文卫星资源（异常消息等 .NET 资源），业务文案走自实现 L10n 不受影响 -->
     <SatelliteResourceLanguages Condition=" '$(Configuration)' == 'Release' ">en</SatelliteResourceLanguages>
+    <!-- net10 起默认关掉反射式 JsonSerializer，SettingsService/TaskHistoryService
+         那些 Deserialize 直接抛 InvalidOperationException，又被 catch 吞了 →
+         设置、任务历史、成就状态全部静默不落盘。得显式打开。
+         （System.Text.Json 已在 trimmer_roots 里整保留，反射基础设施不会被裁） -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <ItemGroup>
@@ -45,9 +52,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.5.240802000" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1" />
-    <!-- P2-1 设备绑定：ProtectedData（DPAPI）在 net8.0-windows 不含于默认引用集 -->
+    <!-- 2.5.1 起是拆分包结构，这个 meta 包会把 Base/Foundation/WinUI/Runtime 等
+         一串子包带进来。BuildTools 必须跟 Base 2.0.4 要求的版本对齐，
+         显式写低版本会直接报 NU1605 降级错误。 -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <!-- P2-1 设备绑定：ProtectedData（DPAPI）在 net10.0-windows 不含于默认引用集 -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
@@ -56,6 +66,17 @@
     <None Include="..\GUI-Qt\logogui.ico" Link="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\shared\pack.json" Link="pack.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\shared\achievements\**\*.json" Link="achievements\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- MC 成就图标与解锁音效 -->
+    <None Include="..\shared\achievements\assets\**\*.png" Link="achievements\assets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\shared\achievements\assets\sfx\*.wav" Link="achievements\assets\sfx\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 音乐随包发布。音频三端共用一份，放在 shared/musics/，构建时拷到输出目录。 -->
+    <None Include="..\shared\musics\**\*" Link="Musics\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 成就的数据模型与规则：与 Android 端共用同一份，避免两端各抄一份后走样。
+       shared/csharp 下都是纯逻辑，不碰平台 API，所以两端能直接引用同一个文件。 -->
+  <ItemGroup>
+    <Compile Include="..\shared\csharp\*.cs" Link="Services\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -32,7 +32,6 @@ public sealed class TrashEntry
         : L10n.T("时间未知");
     public string OriginText => OrigRel is { Length: > 0 } ? L10n.F("原位置：{0}", OrigRel) : L10n.T("原位置未知（仅可删除）");
 
-    // 剩余保留天数
     public long DaysLeft
     {
         get
@@ -115,7 +114,6 @@ public static class VaultTrash
     public static List<TrashEntry> List(VaultService v)
     {
         var meta = Load(v);
-        // 元数据可能
         var byRel = new Dictionary<string, TrashMeta>(StringComparer.Ordinal);
         foreach (var m in meta) byRel[m.TrashRel] = m;
         var outList = new List<TrashEntry>();
@@ -171,7 +169,6 @@ public static class VaultTrash
         Save(v, new List<TrashMeta>());
     }
 
-    // 按保留天数清理
     public static int PurgeExpired(VaultService v, int days)
     {
         if (days <= 0) return 0;

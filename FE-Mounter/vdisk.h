@@ -1,15 +1,14 @@
 /*
  * libvdisk — 加密盘动态链接库对外契约（C ABI，二进制稳定）
- * 对应设计文档 The Next Release/加密盘方案.md §5.2。
+ * 对外导出的虚拟盘接口，Windows 下编译成 DLL，POSIX 下编译成 .so。
  * 库由 FE-Mounter 进程加载，句柄在 holder 进程内持有；GUI/CLI 经受限 IPC 驱动。
  */
 #ifndef VDISK_H
 #define VDISK_H
-// vdisk.h 副本提示
-// 本文件是 CLI/include/vdisk.h
-// 。改 ABI 时必须两边同
-// 校验
-// 副本提示结束
+// --- vdisk.h 副本提示（本段在校验时剔除）---
+// 本文件是 CLI/include/vdisk.h 的副本，供 FE-Mounter 独立构建 / 只同步单个目录时使用
+// 改 ABI 时必须两边同步，两边校验脚本会比对（剔除本段后逐字比较）。
+// --- 副本提示结束 ---
 
 #include <stdint.h>
 
@@ -17,7 +16,7 @@
 extern "C" {
 #endif
 
-/* 导出控制：仅 vdisk_* 对外可见（§5.1 符号最小化）。构建 DLL 时定义 VDISK_BUILD。 */
+/* 导出控制：仅 vdisk_* 对外可见（符号最小化）。构建 DLL 时定义 VDISK_BUILD。 */
 #ifndef VDISK_API
 #  ifdef VDISK_BUILD
 #    ifdef _WIN32
@@ -59,12 +58,12 @@ VDISK_API uint32_t vdisk_abi_version(void);
 VDISK_API VDiskHandle* vdisk_open(const char* library_dir);   /* 打开库（不解锁） */
 VDISK_API void         vdisk_close(VDiskHandle*);
 
-/* 解锁 / 锁定（§4.1 密钥生命周期） */
+/* 解锁 / 锁定（密钥生命周期） */
 VDISK_API VDiskStatus vdisk_unlock(VDiskHandle*, const char* passphrase, int use_recovery);
 VDISK_API VDiskStatus vdisk_lock(VDiskHandle*);               /* 全清 KEK/索引密钥 */
 VDISK_API void        vdisk_purge_on_suspend(VDiskHandle*);    /* 睡眠/待机回调，同源清密钥 */
 
-/* 索引（§3 / §5） */
+/* 索引 */
 VDISK_API VDiskStatus vdisk_reindex(VDiskHandle*, const char* root);
 VDISK_API VDiskStatus vdisk_mount_readonly(VDiskHandle*, const char* mount_point);
 VDISK_API VDiskStatus vdisk_unmount(VDiskHandle*);
@@ -86,7 +85,7 @@ VDISK_API VDiskStatus vdisk_readdir(VDiskHandle*, const char* vpath,
 VDISK_API VDiskStatus vdisk_getattr(VDiskHandle*, const char* vpath,
                                     uint64_t* out_size, uint64_t* out_mtime, uint8_t* out_is_dir);
 
-/* 读（§1 随机块读，非压缩块 O(1)）。out 由调用方分配，容量 = *len；回填实际读到的字节数。 */
+/* 读（随机块读，非压缩块 O(1)）。out 由调用方分配，容量 = *len；回填实际读到的字节数。 */
 VDISK_API VDiskStatus vdisk_read_file(VDiskHandle*, const char* vpath,
                                       uint64_t offset, uint8_t* out, uint64_t* len);
 
@@ -108,7 +107,7 @@ VDISK_API VDiskStatus vdisk_rename(VDiskHandle*, const char* old_vpath, const ch
 /* 错误串（GUI 报错文案） */
 VDISK_API const char* vdisk_strerror(VDiskStatus);
 
-/* ---- M4 恢复密钥（§4.4）---- */
+/* ---- 恢复密钥 ---- */
 /* 生成 48 位十进制恢复密钥（调用方须提供 ≥49 字节缓冲）。 */
 VDISK_API VDiskStatus vdisk_recovery_gen(char* out_code, uint64_t code_cap);
 /* 建立/重建保险文件 .fevault（存主密码副本；已有则覆盖）。 */

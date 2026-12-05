@@ -1,4 +1,3 @@
-// 上次浏览目录
 using FileEncryptorMobile.Platforms.Android;
 
 namespace FileEncryptorMobile.Services;

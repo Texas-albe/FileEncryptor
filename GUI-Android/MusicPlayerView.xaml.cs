@@ -1,6 +1,4 @@
 // 设置页内联
-// 离开设置页只
-// 「应用外播放」开关
 using Android.Content.PM;
 using Android.OS;
 using Microsoft.Maui.ApplicationModel;
@@ -60,7 +58,7 @@ public partial class MusicPlayerView : ContentView
         StartTicker();
     }
 
-    // 设置页 OnDisappearing：只解绑界
+    // 设置页 OnDisappearing：只解绑界面事件，播放不中断
     public void OnPageDisappearing()
     {
         MainApplication.LogD(MainApplication.TagMusic, L10n.T("ui: page leave (播放不中断)"));
@@ -115,7 +113,6 @@ public partial class MusicPlayerView : ContentView
         string text = string.IsNullOrWhiteSpace(artist) ? title : $"{title} · {artist}";
         if (LblTitle.Text != text) LblTitle.Text = text;
 
-        // 封面只
         if (!ReferenceEquals(_coverShown, cover))
         {
             _coverShown = cover;
@@ -213,7 +210,6 @@ public partial class MusicPlayerView : ContentView
     }
 
     // MAUI 的 Slider
-    // LayerDrawable 不把 level 传给子层导
     private void ApplySeekBarStyle()
     {
         if (Seek.Handler?.PlatformView is not Android.Widget.SeekBar bar) return;
@@ -292,7 +288,6 @@ public partial class MusicPlayerView : ContentView
         UpdateProgress();
     }
 
-    // 开关
     private void OnBackgroundPlayToggled(object? sender, ToggledEventArgs e)
     {
         if (_settingSwitch) return;

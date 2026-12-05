@@ -292,7 +292,7 @@
             </Border>
         </Grid>
 
-        <!-- 密文信息 / 明文哈 -->
+        <!-- 密文信息 / 明文哈希 -->
         <Grid x:Name="InfoOverlay" RowDefinitions="*" IsVisible="False">
             <Grid RowDefinitions="*" BackgroundColor="{StaticResource Scrim}">
                 <Grid.GestureRecognizers>

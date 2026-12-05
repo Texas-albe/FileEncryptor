@@ -17,15 +17,19 @@ Release/
 *.lib
 *.bak
 *.dmp
+
+# core dump：Linux 下落在工作目录，Windows 下在 %LOCALAPPDATA%\CrashDumps
 /core
 core.*
 *.core
+
 CERT/
 *.gcno
 *.gcda
 *.profraw
 *.profdata
 
+.trae/
 CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
@@ -38,6 +42,7 @@ moc_*.cpp
 qrc_*.cpp
 ui_*.h
 
+# Visual Studio 的本地状态，换台机器重新生成就行
 .vs/
 *.vcxproj
 *.vcxproj.filters
@@ -64,10 +69,13 @@ Thumbs.db
 
 *.qm
 
+# 第三方库：源码太大，不进版本库，谁用谁自己拉
 Third Party/smelibs/
 Third Party/libsodium/
 Third Party/yaml-cpp/
 Third Party/zstd/
+Third Party/nextlib/
+Third Party/TMPlayer/
 Third Party/rage/
 Third Party/openssl/*.lib
 Third Party/openssl/test/
@@ -77,6 +85,7 @@ Third Party/curl/*.lib
 Third Party/curl/docs/
 Third Party/curl/tests/
 
+# 密钥和本地配置：这类东西进仓库等于泄露
 *.key
 *.pem
 .env
@@ -86,7 +95,6 @@ fileencryptor.yaml
 .workbuddy/
 The Next Release/
 
-CERT/
 *.pvk
 *.spc
 *.pfx
@@ -95,16 +103,17 @@ CERT/
 *.keystore
 *.asc
 docs/
-# build scripts: allowlist only
-# Local one-click build helpers (_win_build, build_cli, build_mounter, build_gui, build_with_vcvars) are intentionally untracked.
-scripts/*
-!scripts/verify_android_release.py
-!scripts/toolchain.py
-!scripts/build_media3_bindings.py
-!scripts/build_android_apk.py
-!scripts/build_openssl_android.py
+scripts/
+GUI-WinUI/build.cmd
 Updates/
 
 keystore.local.props
 
+# Android 的 native 库是编出来的，但得跟着包走
 !GUI-Android/Platforms/Android/native/**/*.so
+
+# 我自己会话里留下的临时目录和扫描输出
+.tmp_*/
+.backup_pre_rewrite_*/
+authenticity-signals.json
+*.tmp

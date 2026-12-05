@@ -64,8 +64,6 @@ FILE* fe_open_write_nofollow(const std::string& path, bool append) {
                            append ? OPEN_ALWAYS : CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE) return nullptr;
-    // OPEN_REPARSE_POINT 下句柄指向重解
-    // 能取回重解析数
     std::vector<BYTE> rp(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
     DWORD got = 0;
     if (DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, rp.data(), (DWORD)rp.size(), &got, nullptr)) {
@@ -107,7 +105,6 @@ std::string default_lib_path() {
     return self_dir() + "/vdisk.dll";
 #else
     // 发行包
-    // 只认 exe 同目录
     if (const char* env = getenv("FE_VDISK_LIB")) {
         if (*env) return env;
     }
@@ -126,10 +123,9 @@ std::string default_lib_path() {
 }
 
 #ifdef _WIN32
-// Authenticode 签名校验。必须
+// Authenticode 签名校验。必须用 WINTRUST_ACTION_GENERIC_VERIFY_V2 策略，wintrust 的原型自行 typedef，第一参须 HANDLE。
 // 策略
 // 原型自行 typedef
-// LPVOID 且带 C linkage），直接调/强转
 // 第一参须 HANDLE
 typedef LONG (WINAPI *WinVerifyTrustFn)(HANDLE, GUID*, LPVOID);
 
@@ -139,9 +135,18 @@ static bool verify_trusted(const std::wstring& path, std::string& err) {
     bool require = (must && *must == '1');
     if (!require && skip && *skip == '1') return true;
     HMODULE wt = LoadLibraryW(L"wintrust.dll");
-    if (!wt) { if (require) { err = "wintrust.dll unavailable"; return false; } return true; }
+    if (!wt) {
+        if (require) { err = "wintrust.dll unavailable"; return false; }
+        fprintf(stderr, "[fe] WARNING: wintrust.dll unavailable; skipping signature check on vdisk.dll\n");
+        return true;
+    }
     WinVerifyTrustFn fn = (WinVerifyTrustFn)GetProcAddress(wt, "WinVerifyTrust");
-    if (!fn) { FreeLibrary(wt); if (require) { err = "WinVerifyTrust missing"; return false; } return true; }
+    if (!fn) {
+        FreeLibrary(wt);
+        if (require) { err = "WinVerifyTrust missing"; return false; }
+        fprintf(stderr, "[fe] WARNING: WinVerifyTrust missing; skipping signature check on vdisk.dll\n");
+        return true;
+    }
     WINTRUST_FILE_INFO fi = {};
     fi.cbStruct = sizeof fi;
     fi.pcwszFilePath = path.c_str();
@@ -158,7 +163,6 @@ static bool verify_trusted(const std::wstring& path, std::string& err) {
     fn(INVALID_HANDLE_VALUE, &action, (LPVOID)&wd);
     FreeLibrary(wt);
     if (st == ERROR_SUCCESS) return true;   // 签名有效
-    // M3
     if (st == (LONG)TRUST_E_NOSIGNATURE || st == (LONG)TRUST_E_PROVIDER_UNKNOWN ||
         st == (LONG)TRUST_E_SUBJECT_FORM_UNKNOWN) {
         if (require) { err = "vdisk.dll is unsigned (FE_VDISK_REQUIRE_SIGNED=1)"; return false; }
@@ -172,7 +176,29 @@ static bool verify_trusted(const std::wstring& path, std::string& err) {
 }
 
 #else   // 非 Windows
-static bool verify_trusted(const std::wstring&, std::string&) { return true; }
+// POSIX 没有 Authenticode，改用「属主 + 权限」判可信：
+// 库文件必须由 root 持有，且组/其他用户不可写。任一条不满足就拒绝加载。
+static bool verify_trusted(const std::string& path, std::string& err) {
+    const char* skip = getenv("FE_VDISK_ALLOW_UNSIGNED");
+    const char* must = getenv("FE_VDISK_REQUIRE_SIGNED");
+    bool require = (must && *must == '1');
+    if (!require && skip && *skip == '1') return true;
+
+    struct stat st;
+    if (::stat(path.c_str(), &st) != 0) {
+        if (require) { err = "cannot stat vdisk library"; return false; }
+        return true;
+    }
+    if (st.st_uid != 0) {
+        err = "vdisk library is not owned by root";
+        return false;
+    }
+    if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        err = "vdisk library is group/world writable";
+        return false;
+    }
+    return true;
+}
 #endif
 
 bool vdisk_load(VDiskApi& v, const std::string& path, std::string& err) {
@@ -186,6 +212,7 @@ bool vdisk_load(VDiskApi& v, const std::string& path, std::string& err) {
     if (!v.lib) { char b[64]; snprintf(b, sizeof b, "LoadLibraryExW err=%lu", GetLastError()); err = b; return false; }
     auto sym = [&](const char* n) { return (void*)GetProcAddress((HMODULE)v.lib, n); };
 #else
+    if (!verify_trusted(path, err)) return false;
     v.lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!v.lib) { const char* e = dlerror(); err = e ? e : "dlopen failed"; return false; }
     auto sym = [&](const char* n) { return dlsym(v.lib, n); };
@@ -222,7 +249,6 @@ bool vdisk_load(VDiskApi& v, const std::string& path, std::string& err) {
     v.is_unlocked     = (decltype(v.is_unlocked))sym("vdisk_is_unlocked");
     if (!v.open || !v.close || !v.unlock || !v.lock || !v.readdir ||
         !v.getattr || !v.read_file || !v.strerror) { err = "libvdisk missing required symbols"; return false; }
-    // M5+/M8 依赖
     // 匿名 namespace 导出成 C++ 修饰
     if (!v.note_activity || !v.index_stamp || !v.is_unlocked)
         fprintf(stderr, "[fe] warn: libvdisk missing busy/lock-state ABI "
@@ -249,11 +275,10 @@ uint64_t fnv1a64(const uint8_t* p, size_t n) {
     return h;
 }
 
-// 统一内存清零
+// 统一内存清零：委托 libsodium（编译器屏障 + 平台最优实现），避免自实现与 sodium_memzero 并存。
 #include <sodium.h>
 void secure_zero(void* p, size_t n) { if (p && n) sodium_memzero(p, n); }
 
-// M5 多库注册表
 std::string vaults_registry_path() {
     const char* home = getenv("USERPROFILE");
     if (!home) home = getenv("HOME");
@@ -309,7 +334,6 @@ bool read_whole(const VDiskApi& v, VDiskHandle* h, const std::string& vpath,
     uint64_t sz = 0, mt = 0; uint8_t isdir = 0;
     if (v.getattr(h, vpath.c_str(), &sz, &mt, &isdir) != VDISK_OK) { err = "getattr failed"; return false; }
     if (isdir) { err = "is a directory"; return false; }
-    // M5
     if (sz > kFeMaxFileSize) { err = "file too large"; return false; }
     out.assign(sz ? (size_t)sz : 1, 0);
     uint64_t len = sz;

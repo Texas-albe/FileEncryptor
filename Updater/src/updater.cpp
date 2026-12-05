@@ -1,12 +1,11 @@
-// Updater.cpp — FileEncryptor 自动
-// 技术栈
-// 跨平台
-// TLS 后端
-// 用法
-// 失败时 stdout 仍给出
-// -check
-// -update
-// 网络范围
+// Updater.cpp — FileEncryptor 自动更新器
+// 技术栈：libcurl + 内置 SHA-256
+// 跨平台：Windows / Linux 同一份代码
+// TLS 后端：Windows 走 Schannel，Linux 走 OpenSSL
+// 用法：
+//   -check   比版本，有新版就吐 JSON
+//   -update  下载并安装
+// 网络范围：只放行 GitHub 官方域名，-allow-any-host 才放开
 
 #include <curl/curl.h>
 
@@ -25,13 +24,14 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <wincrypt.h>
 #include <process.h>
 #else
 #include <unistd.h>
 #include <ctime>
 #endif
 
-// 最小 JSON 解析
+// ===================== 最小 JSON 解析（够用即可） =====================
 struct JsonValue {
     enum Type { Null, Bool, Num, Str, Arr, Obj } type = Null;
     bool b = false;
@@ -147,7 +147,6 @@ struct JsonParser {
 };
 
 // 工具函数
-// UTF-8 路径 → 原生路径
 static std::filesystem::path nativePath(const std::string& utf8) {
 #ifdef _WIN32
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), nullptr, 0);
@@ -182,19 +181,36 @@ static std::string trim(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+// 临时目录名。用系统 CSPRNG 而不是自造 LCG —— 这个目录名会被
+// create_directories 直接用，猜得到就等于让别人往我们的路径里塞东西。
 static std::string randSuffix() {
+    unsigned char b[16];
 #ifdef _WIN32
-    unsigned seed = (unsigned)(GetTickCount() ^ GetCurrentProcessId());
+    HCRYPTPROV prov = 0;
+    if (!CryptAcquireContext(&prov, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT) ||
+        !CryptGenRandom(prov, sizeof b, b)) {
+        if (prov) CryptReleaseContext(prov, 0);
+        fprintf(stderr, "[update] CryptGenRandom failed; refusing to use a guessable temp dir\n");
+        return std::string();
+    }
+    CryptReleaseContext(prov, 0);
 #else
-    unsigned seed = (unsigned)(time(nullptr) ^ getpid());
+    FILE* f = std::fopen("/dev/urandom", "rb");
+    if (!f || std::fread(b, 1, sizeof b, f) != sizeof b) {
+        if (f) std::fclose(f);
+        fprintf(stderr, "[update] /dev/urandom read failed; refusing to use a guessable temp dir\n");
+        return std::string();
+    }
+    std::fclose(f);
 #endif
-    seed = seed * 1103515245u + 12345u;
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%08X%04X", seed, (seed >> 16) & 0xFFFF);
-    return std::string(buf);
+    static const char* hex = "0123456789abcdef";
+    std::string s;
+    s.reserve(sizeof(b) * 2);
+    for (unsigned char c : b) { s.push_back(hex[c >> 4]); s.push_back(hex[c & 0xF]); }
+    return s;
 }
 
-// 内置 SHA-256
+// ===================== 内置 SHA-256（纯 C++17，跨平台） =====================
 namespace sha256 {
 static const uint32_t K[64] = {
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -263,7 +279,7 @@ struct State {
 };
 } // namespace sha256
 
-// SHA256 文件 → 小写 hex；失败返
+// SHA256 文件 → 小写 hex；失败返回空串。
 static std::string sha256File(const std::string& pathUtf8) {
     std::ifstream f(nativePath(pathUtf8), std::ios::binary);
     if (!f) return std::string();
@@ -283,8 +299,6 @@ static std::string sha256File(const std::string& pathUtf8) {
 }
 
 // 访问范围
-// 本工具只取
-// 白名单三端同步
 static const char* const kGitHubHosts[] = {
     "github.com", "api.github.com",
     "objects.githubusercontent.com", "codeload.github.com",
@@ -297,7 +311,6 @@ static const char* const kGitHubAssetHosts[] = {
 static bool g_allowAnyHost = false; // -allow-any-host 时放开
 static std::string g_proxy;         // 显式代理
 
-// 精确匹配白名单
 static bool hostInList(const std::string& host, const char* const* list, size_t n) {
     if (host.empty()) return false;
     for (size_t i = 0; i < n; i++) if (host == list[i]) return true;
@@ -309,7 +322,6 @@ static bool isGitHubHost(const std::string& host) {
 static bool isGitHubAssetHost(const std::string& host) {
     return hostInList(host, kGitHubAssetHosts, sizeof(kGitHubAssetHosts) / sizeof(kGitHubAssetHosts[0]));
 }
-// API 请求只允许 GitHub 域
 static bool isGitHubOrAssetHost(const std::string& host) {
     return isGitHubHost(host) || isGitHubAssetHost(host);
 }
@@ -343,16 +355,7 @@ static bool urlAllowed(const std::string& url, std::string* hostOut, bool allowA
     return allowAssetHost ? isGitHubOrAssetHost(host) : isGitHubHost(host);
 }
 
-// libcurl 回调
-// TLS 行为统一
-// 吊销检查先用 BEST_EFFORT：内
-// 拿不到吊销状态
-// ，表现是「所有 HTTPS
-// 但 BEST_EFFORT 并不保证一定
-// 失败
-// 否已
-// 开）
-// 用系统证书库
+// 吊销检查先用 BEST_EFFORT，内网拿不到吊销状态时不至于全挂
 static void applyTls(CURL* h, bool relaxRevoke = false) {
     long sslOpt = relaxRevoke
         ? (long)(CURLSSLOPT_NO_REVOKE | CURLSSLOPT_NATIVE_CA)
@@ -363,11 +366,7 @@ static void applyTls(CURL* h, bool relaxRevoke = false) {
 }
 
 #ifdef _WIN32
-// 读系统代理设置
-// Updater 是 GUI 拉起
-// 只在 --proxy 未显式指定
-// 读 HKCU\\Software\\Micros
-// AutoConfigURL非空表示走 PAC 脚
+// Updater 是 GUI 拉起来的独立进程，读 HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
 static std::string readRegistryStr(const wchar_t* name) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER,
@@ -408,7 +407,7 @@ static DWORD readRegistryDword(const wchar_t* name) {
     return val;
 }
 
-// 从 "http=1.2.3.4
+// 从 "http=1.2.3.4:8080;https=proxy.corp:3128" 里挑出指定 scheme 的那一条
 static std::string pickByScheme(const std::string& proxylist, const std::string& scheme) {
     std::string fallback;
     size_t pos = 0;
@@ -433,7 +432,6 @@ static std::string pickByScheme(const std::string& proxylist, const std::string&
     return fallback;
 }
 
-// 返回可直接喂给 CURLOPT_PROXY
 static std::string systemProxy() {
     // PAC 脚本
     // 取不到 PAC
@@ -450,7 +448,6 @@ static std::string systemProxy() {
 #endif
 
 // 显式 --proxy 优先
-// 检查
 static void applyProxy(CURL* h) {
     std::string proxy = g_proxy;
 #ifdef _WIN32
@@ -458,13 +455,11 @@ static void applyProxy(CURL* h) {
 #endif
     if (proxy.empty()) return;
     curl_easy_setopt(h, CURLOPT_PROXY, proxy.c_str());
-    // 代理认证需关主
     curl_easy_setopt(h, CURLOPT_HTTPAUTH, (long)CURLAUTH_ANY);
     curl_easy_setopt(h, CURLOPT_UNRESTRICTED_AUTH, 1L);
 }
 
 // CA 证书包
-// 报证书校验失败
 // 允许 CURL_CA_BUNDLE /
 static void applyCaBundle(CURL* h) {
 #ifdef _WIN32
@@ -525,7 +520,6 @@ static size_t getHeaderCb(char* buffer, size_t size, size_t nmemb, void* userdat
         std::string lk; for (char ch : key) lk += (char)tolower((unsigned char)ch);
         if (lk == "etag" && c->etag) *c->etag = trim(line.substr(colon + 1));
         // 3xx
-        // 只在入口查一次
         if (lk == "location" && c->allowAssetHost) {
             std::string loc = trim(line.substr(colon + 1));
             if (!urlAllowed(loc, nullptr, true))
@@ -545,9 +539,7 @@ struct HttpResult {
     std::string effectiveUrl;
 };
 
-// 把 curl 失败 / HTTP 状态码翻
 static void classify(int curlCode, const std::string& curlErr, long status, HttpResult* r) {
-    // 错误码比错误串
     // curl 8.x 公开头
     if (curlCode == 3 /*COULDNT_RESOLVE_PROXY*/ || curlCode == 5 /*COULDNT_CONNECT_PROXY*/ ||
         curlCode == 403 /*PROXY*/) { r->error = "proxy_failed"; return; }
@@ -556,7 +548,7 @@ static void classify(int curlCode, const std::string& curlErr, long status, Http
     if (status == 404) { r->error = "release_not_found"; return; }
     if (status >= 500) { r->error = "server_error"; return; }
     if (!curlErr.empty()) {
-        // 代理失败须单独
+        // 代理失败须单独报清
         if (curlErr.find("proxy") != std::string::npos) {
             if (curlErr.find("authentication") != std::string::npos) r->error = "proxy_auth_failed";
             else if (curlErr.find("resolve") != std::string::npos ||
@@ -588,7 +580,7 @@ static HttpResult lowGet(const std::string& url, std::vector<char>* out,
     if (!h) { r.error = "curl_init_failed"; r.detail = "curl_easy_init returned null"; return r; }
     GetCtx ctx{out, etagOut, finalUrlOut, allowAssetHost};
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
-    // 无超
+    // 连接 15 秒超时，整体 30 秒
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
@@ -600,7 +592,7 @@ static HttpResult lowGet(const std::string& url, std::vector<char>* out,
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 6L);
     curl_easy_setopt(h, CURLOPT_USERAGENT, "FileEncryptorUpdater/1.0");
-    curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4); // 无 IPv6 路
+    curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4); // 强制 IPv4，有些环境 IPv6 路由不通
     struct curl_slist* hdr = nullptr;
     hdr = curl_slist_append(hdr, "Accept: application/vnd.github+json");
     if (!etagIn.empty()) {
@@ -636,11 +628,6 @@ static HttpResult lowGet(const std::string& url, std::vector<char>* out,
     return r;
 }
 
-// Schannel 在吊销站点
-// 所有 HTTPS
-// 「证书是否已
-// 吊销相关握手失
-// 下载路径原先只
 static bool isTlsHandshakeDetail(const std::string& detail) {
     return detail.find("SSL connect error") != std::string::npos
         || detail.find("SCHANNEL") != std::string::npos;
@@ -662,13 +649,11 @@ static HttpResult lowGetWithRevokeFallback(const std::string& url, std::vector<c
                                            const std::string& rangeHeader) {
     HttpResult r = lowGet(url, out, statusOut, etagOut, finalUrlOut, etagIn, rangeHeader);
     if (!r.ok && isTlsHandshakeFail(r)) {
-        // 放宽吊销检查必
-        // 放宽后仍然校验
+        // 放宽吊销检查必须留痕：静默降级会让人误以为证书验过。
         fprintf(stderr,
                 "[updater] WARNING: TLS handshake failed (%s); retrying with revocation check "
                 "disabled (certificate chain and hostname are still verified)\n",
                 r.detail.c_str());
-        // 重试前清空半截
         if (out) out->clear();
         r = lowGet(url, out, statusOut, etagOut, finalUrlOut, etagIn, rangeHeader,
                    nullptr, nullptr, true /* relaxRevoke */);
@@ -692,8 +677,7 @@ static size_t dlWriteCb(void* ptr, size_t size, size_t nmemb, void* userdata) {
     if (c->prog) (*c->prog)(*c->written, c->total);
     return n;
 }
-// 下载时 GitHub
-// 等于
+// 下载时 GitHub 会 302 到 release-assets 域名，Location 也要验
 static size_t dlHeaderCb(char* buffer, size_t size, size_t nmemb, void* userdata) {
     auto* c = static_cast<DlCtx*>(userdata);
     size_t n = size * nmemb;
@@ -707,8 +691,7 @@ static size_t dlHeaderCb(char* buffer, size_t size, size_t nmemb, void* userdata
             // 续传总长
             if (len > 0) c->total = (c->base > 0) ? (len + c->base) : len;
         }
-        // 重定向逐跳复检
-        // 入口校验形同虚
+        // 入口校验形同虚设：攻击者改了 Location 就能把包引到别处
         if (lk == "location") {
             std::string loc = trim(line.substr(colon + 1));
             if (!urlAllowed(loc, nullptr, true)) {
@@ -720,10 +703,8 @@ static size_t dlHeaderCb(char* buffer, size_t size, size_t nmemb, void* userdata
     return n;
 }
 
-// 最近一次下载失
 static std::string g_dlError;
 
-// 下载到文件
 static long long downloadToFile(const std::string& url, const std::string& outPathUtf8,
                                  long long resumeFrom,
                                  const std::function<void(long long, long long)>& onProgress,
@@ -756,10 +737,9 @@ static long long downloadToFile(const std::string& url, const std::string& outPa
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 6L);
     curl_easy_setopt(h, CURLOPT_USERAGENT, "FileEncryptorUpdater/1.0");
-    curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4); // 无 IPv6 路
+    curl_easy_setopt(h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4); // 强制 IPv4，有些环境 IPv6 路由不通
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    // 大文件不限
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 4096L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 60L);
@@ -775,7 +755,6 @@ static long long downloadToFile(const std::string& url, const std::string& outPa
     char* eff = nullptr;
     curl_easy_getinfo(h, CURLINFO_EFFECTIVE_URL, &eff);
     bool ok = (rc == CURLE_OK);
-    // 须查状态码
     if (ok && resumeFrom == 0 && code != 200 && code != 206) {
         ok = false;
         g_dlError = "http status " + std::to_string(code);
@@ -791,8 +770,7 @@ static long long downloadToFile(const std::string& url, const std::string& outPa
     return ok ? written : -1;
 }
 
-// 语义化版本比较
-// 先比前三个整数
+// 语义化版本比较：a<b 返回 <0，a==b 返回 0，a>b 返回 >0（仅比较前三个整数段）
 static int versionCmp(const std::string& a, const std::string& b) {
     auto split = [](const std::string& s) {
         std::vector<int> v(3, 0); size_t i = 0, n = 0;
@@ -805,7 +783,6 @@ static int versionCmp(const std::string& a, const std::string& b) {
         }
         return v;
     };
-    // 拆 -后缀 段
     auto preRank = [](const std::string& s) {
         size_t d = s.find('-');
         if (d == std::string::npos) return std::make_pair(4, 0);
@@ -827,7 +804,6 @@ static int versionCmp(const std::string& a, const std::string& b) {
     return 0;
 }
 
-// 从数字起点起摘
 static std::string takeNumVer(const std::string& s, size_t from) {
     size_t i = from;
     while (i < s.size() && !isdigit((unsigned char)s[i])) i++;
@@ -842,9 +818,7 @@ static std::string takeNumVer(const std::string& s, size_t from) {
     return out;
 }
 
-// 从 tag 提取 GUI 版本
-// 认不出 GUI 段时退化
-// 「明明有新版本却
+// 认不出 GUI 段时退化，免得「明明有新版本却不提示」
 static std::string guiVerFromTag(const std::string& tag) {
     for (size_t p = 0; p + 3 <= tag.size(); p++)
         if (iequals(tag.substr(p, 3), "GUI")) {
@@ -860,7 +834,6 @@ static std::string guiVerFromTag(const std::string& tag) {
     return last;
 }
 
-// 从任意位置摘一
 static std::string takeVer(const std::string& s, size_t from) {
     size_t i = from;
     while (i < s.size() && !isdigit((unsigned char)s[i])) i++;
@@ -876,11 +849,8 @@ static std::string takeVer(const std::string& s, size_t from) {
     return v;
 }
 
-// Release 标题规
-// 形如「CLI 1.0.0 + GUI
-// 认不出返回空串
+// Release 标题规整，形如「CLI 1.0.0 + GUI 1.0.0」
 static std::string verFromTitle(const std::string& title, bool wantMobile) {
-    // 必须 CLI 段
     size_t cli = std::string::npos;
     for (size_t p = 0; p + 3 <= title.size(); p++)
         if (iequals(title.substr(p, 3), "CLI")) { cli = p + 3; break; }
@@ -959,7 +929,6 @@ static int doCheck(const std::string& current, const std::string& type, const st
     HttpResult hr = lowGetWithRevokeFallback(api, &body, &status, &etagNew, &finalUrl,
                                              etagIn, std::string());
     if (!hr.ok) {
-        // 把具体原因
         printf("{\"ok\":false,\"error\":\"%s\",\"detail\":\"%s\",\"http_status\":%ld}\n",
                jsonEscape(hr.error).c_str(), jsonEscape(hr.detail).c_str(), hr.status);
         return 1;
@@ -978,7 +947,6 @@ static int doCheck(const std::string& current, const std::string& type, const st
         printf("{\"ok\":false,\"error\":\"json_parse:%s\"}\n", parser.err.c_str());
         return 1;
     }
-    // 列表端点返回数
     const JsonValue* rel = root.at(0);
     const JsonValue* tagV = rel ? rel->find("tag_name") : nullptr;
     const JsonValue* assetsV = rel ? rel->find("assets") : nullptr;
@@ -991,8 +959,7 @@ static int doCheck(const std::string& current, const std::string& type, const st
     std::string tag = tagV->asStr();
     std::string title = nameV ? nameV->asStr() : "";
     bool ghPre = rel->find("prerelease") ? rel->find("prerelease")->asBool() : false;
-    // 标题规
-    // 标题认不出时退
+    // 标题认不出时退到 tag 里再找一次版本号
     bool wantMobile = (type == "android");
     std::string latest = verFromTitle(title, wantMobile);
     if (latest.empty()) latest = guiVerFromTag(tag);
@@ -1015,11 +982,10 @@ static int doCheck(const std::string& current, const std::string& type, const st
         if (dig) { sha = dig->asStr(); if (sha.rfind("sha256:", 0) == 0) sha = sha.substr(7); }
         printf("\"asset_name\":\"%s\",", jsonEscape(name).c_str());
         printf("\"download_url\":\"%s\",", jsonEscape(url).c_str());
-        printf("\"sig_url\":\"%s\",", jsonEscape(url + ".minisig").c_str()); // 无则 404
         printf("\"sha256\":\"%s\",", sha.c_str());
         printf("\"size\":%lld,", (long long)size);
     } else {
-        printf("\"asset_name\":\"\",\"download_url\":\"\",\"sig_url\":\"\",\"sha256\":\"\",\"size\":0,");
+        printf("\"asset_name\":\"\",\"download_url\":\"\",\"sha256\":\"\",\"size\":0,");
     }
     std::string notes = bodyV ? bodyV->asStr() : "";
     if (!notes.empty()) {
@@ -1034,7 +1000,7 @@ static int doCheck(const std::string& current, const std::string& type, const st
 }
 
 static int doUpdate(const std::string& url, const std::string& expectedSha,
-                    long long expectedSize, const std::string& installDir, const std::string& sigUrl) {
+                    long long expectedSize, const std::string& installDir) {
     std::string host;
     if (!urlAllowed(url, &host, true)) {
         fprintf(stderr, "[update] host not allowed: %s\n", host.c_str());
@@ -1043,17 +1009,17 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
         fflush(stdout);
         return 1;
     }
-    if (!sigUrl.empty() && !urlAllowed(sigUrl, &host, true)) {
-        fprintf(stderr, "[update] sig host not allowed: %s\n", host.c_str());
-        printf("{\"progress\":100,\"stage\":\"error\",\"error\":\"host_not_allowed\",\"host\":\"%s\"}\n",
-               jsonEscape(host).c_str());
-        fflush(stdout);
-        return 1;
-    }
+
 
     std::error_code ec;
     auto tmpBase = std::filesystem::temp_directory_path(ec);
-    std::filesystem::path tmpDir = tmpBase / ("fe_update_" + randSuffix());
+    const std::string suffix = randSuffix();
+    if (suffix.empty()) {
+        printf("{\"progress\":100,\"stage\":\"error\",\"error\":\"no_secure_random\"}\n");
+        fflush(stdout);
+        return 1;
+    }
+    std::filesystem::path tmpDir = tmpBase / ("fe_update_" + suffix);
     std::filesystem::create_directories(tmpDir, ec);
 
     std::string leaf = url.substr(url.find_last_of('/') + 1);
@@ -1077,7 +1043,6 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
 
     printf("{\"progress\":0,\"stage\":\"downloading\"}\n"); fflush(stdout);
     long long got = downloadToFile(url, tmpPathUtf8, 0, progress);
-    // 吊销挡下时重试
     if (got < 0 && isTlsHandshakeDetail(g_dlError)) {
         fprintf(stderr, "[update] WARNING: download handshake failed; retrying with revocation check "
                         "disabled (certificate chain and hostname are still verified)\n");
@@ -1094,7 +1059,6 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
     long long fsize = 0;
     auto szec = std::error_code{};
     fsize = (long long)std::filesystem::file_size(tmpFile, szec);
-    // 须核对大小防截
     if (expectedSize > 0 && fsize != expectedSize) {
         printf("{\"progress\":100,\"stage\":\"error\",\"error\":\"size_mismatch\","
                "\"expected\":%lld,\"actual\":%lld}\n", (long long)expectedSize, fsize);
@@ -1109,7 +1073,7 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
         return 1;
     }
     // 缺摘要宁可拒装
-    // 攻击者能改 JSON 响应
+    // 攻击者能改 JSON 响应，就能把 digest 字段抹掉；这里空值直接失败。
     if (expectedSha.empty()) {
         printf("{\"progress\":100,\"stage\":\"error\",\"error\":\"sha256_missing\"}\n");
         fprintf(stderr, "[update] expected sha256 absent; refusing to install unverified package\n");
@@ -1126,15 +1090,6 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
         return 1;
     }
 
-    // 签名校验未实现
-    // 当前可信链是「TLS 证
-    // 摘要来自同一条
-    // 要脱离这个依赖
-    if (!sigUrl.empty()) {
-        fprintf(stderr, "[update] sig_url given but Minisign is NOT verified (no embedded public key); "
-                        "relying on TLS + sha256 only\n");
-    }
-
     std::filesystem::path installPath = nativePath(installDir);
     std::filesystem::create_directories(installPath, ec);
     bool isMsi = leaf.size() >= 4 && iequals(leaf.substr(leaf.size() - 4), ".msi");
@@ -1142,7 +1097,6 @@ static int doUpdate(const std::string& url, const std::string& expectedSha,
 #ifdef _WIN32
         printf("{\"progress\":100,\"stage\":\"installing\"}\n"); fflush(stdout);
         // 启动 msiexec.exe
-        // 含元字符时经 shell 有
         std::wstring wpath = to_wide(tmpPathUtf8);
         std::wstring wcmd = L"msiexec.exe /i \"" + wpath + L"\" /qn /norestart";
         STARTUPINFOW si;
@@ -1190,7 +1144,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "[update] curl_global_init failed\n");
         return 2;
     }
-    std::string mode, current, type, platform, etag, url, sha, installDir, sigUrl;
+    std::string mode, current, type, platform, etag, url, sha, installDir;
     long long expectedSize = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -1205,7 +1159,6 @@ int main(int argc, char** argv) {
         else if (a == "--sha256") next(sha);
         else if (a == "--size") { if (i + 1 < argc) expectedSize = atoll(argv[++i]); }
         else if (a == "--install-dir") next(installDir);
-        else if (a == "--sig-url") next(sigUrl);
         else if (a == "--proxy") next(g_proxy);
         else if (a == "--allow-any-host") g_allowAnyHost = true;
     }
@@ -1220,7 +1173,7 @@ int main(int argc, char** argv) {
             printf("{\"ok\":false,\"error\":\"usage: --update --url <u> --install-dir <d> [--sha256 <h>]\"}\n");
             rc = 2;
         } else {
-            rc = doUpdate(url, sha, expectedSize, installDir, sigUrl);
+            rc = doUpdate(url, sha, expectedSize, installDir);
         }
     } else {
         printf("{\"ok\":false,\"error\":\"usage: Updater --check|--update ...\"}\n");

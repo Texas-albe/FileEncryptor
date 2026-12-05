@@ -1,4 +1,4 @@
-// 库内视频随机读
+// 库内视频随机读，native 会话缓存消掉每次解密开销
 // native 会话缓存消掉每
 using Android.Media;
 using FileEncryptorMobile.Services;
@@ -41,14 +41,14 @@ public sealed class VaultMediaDataSource : MediaDataSource, IAbortableStream
         if (want > MaxChunk) want = MaxChunk;
         try
         {
-            // 解密进系统缓冲
+            // 解密进系统缓冲，直接落到 MediaPlayer 要的 buffer
             int got = _vault.ReadRangeTo(_rel, (ulong)position, buffer, offset, want);
             return got > 0 ? got : -1;
         }
         catch { return -1; }
     }
 
-    // 关闭或返回时先
+    // 关闭或返回时先置位，后面读到的就是中断
     public void Abort() => _closed = true;
 
     public override void Close() => _closed = true;

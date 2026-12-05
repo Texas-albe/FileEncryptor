@@ -20,11 +20,16 @@
 
 		<ApplicationTitle>FileEncryptor</ApplicationTitle>
 		<ApplicationId>com.yaoyingluo.fileencryptor</ApplicationId>
-		<ApplicationDisplayVersion>1.1.0</ApplicationDisplayVersion>
-		<ApplicationVersion>8</ApplicationVersion>
+		<ApplicationDisplayVersion>1.3.0</ApplicationDisplayVersion>
+		<ApplicationVersion>9</ApplicationVersion>
 
 		<!-- LibraryImport 源生成器需要不安全代码 -->
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+		<!-- net10 起默认关掉反射式 JsonSerializer，SharedStateStore/VaultFavorites/
+		     OutputRegistry/VaultTrash 里的 Deserialize 直接抛 InvalidOperationException，
+		     又被 catch 吞了 → 成就状态、收藏、输出目录、回收站全部静默不落盘。显式打开。 -->
+		<JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
 	</PropertyGroup>
 
 	<!-- VS 自带工具链：注册表未写入，必须显式指定否则找不到 SDK -->
@@ -91,11 +96,21 @@
 	</ItemGroup>
 
 	<!-- 作者的小巧思：设置页内联音乐播放器读安装包内的 Musics 音频。
-	     目录为空时通配不到文件，播放器显示空态，不影响构建。 -->
+	     目录为空时通配不到文件，播放器显示空态，不影响构建。
+	     音频三端共用一份，放在 shared/musics/。 -->
 	<ItemGroup>
-		<AndroidAsset Include="Musics\**\*" />
+		<AndroidAsset Include="..\shared\musics\**\*" Link="Musics\%(Filename)%(Extension)" />
 		<AndroidAsset Include="..\shared\pack.json" Link="pack.json" />
 		<AndroidAsset Include="..\shared\achievements\**\*.json" Link="achievements\%(RecursiveDir)%(Filename)%(Extension)" />
+		<!-- MC 成就图标与解锁音效 -->
+		<AndroidAsset Include="..\shared\achievements\assets\**\*.png" Link="achievements\assets\%(RecursiveDir)%(Filename)%(Extension)" />
+		<AndroidAsset Include="..\shared\achievements\assets\sfx\*.ogg" Link="achievements\assets\sfx\%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- 成就的数据模型与规则：与 WinUI 端共用同一份，避免两端各抄一份后走样。
+		     shared/csharp 下都是纯逻辑，不碰平台 API，所以两端能直接引用同一个文件。 -->
+		<Compile Include="..\shared\csharp\*.cs" Link="Services\%(Filename)%(Extension)" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -132,7 +147,7 @@
 		<AndroidNativeLibrary Include="Platforms\Android\native\arm64-v8a\libc++_shared.so" />
 	</ItemGroup>
 
-	<!-- nextlib FFmpeg 软解兜底：TMPlayer 补丁版(9.0.1 arm64)，源码与构建在 E:\third_party\nextlib -->
+	<!-- nextlib FFmpeg 软解兜底：TMPlayer 补丁版(9.0.1 arm64)，源码与构建在 Third Party/nextlib -->
 	<ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
 		<AndroidLibrary Include="ThirdParty\nextlib\media3ext-release.aar" TransformFile="Transforms\Metadata.xml" />
 		<!-- SDK 对 net10.0-android36.0 的 Transforms glob 失效（TFM 条件恒 false），显式挂全局 transform -->

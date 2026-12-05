@@ -3,7 +3,6 @@ using FileEncryptorMobile.Services;
 
 namespace FileEncryptorMobile.Services;
 
-// 最小 QR 编码器
 // 纯 C# 实现
 public enum QrEcLevel { L, M }
 
@@ -11,7 +10,6 @@ public static class QrCode
 {
     // 版本 1~4
     private static readonly int[] TotalCodewords = { 0, 26, 44, 70, 100 };
-    // 每块纠错码字数
     private static readonly int[,] EcPerBlock = {
         { 0, 0 }, { 7, 10 }, { 10, 16 }, { 15, 26 }, { 20, 18 },
     };
@@ -39,7 +37,6 @@ public static class QrCode
     private static byte Mul(byte a, byte b)
         => (a == 0 || b == 0) ? (byte)0 : Exp[Log[a] + Log[b]];
 
-    // 生成多项式
     private static byte[] GenPoly(int degree)
     {
         byte[] poly = { 1 };
@@ -97,7 +94,6 @@ public static class QrCode
         foreach (byte ch in b) Put(bits, ch, 8);
         int t = Math.Min(4, cap - bits.Count);
         if (t > 0) Put(bits, 0, t);
-        // 已对齐时补 0 位
         Put(bits, 0, (8 - (bits.Count % 8)) % 8);
         var cw = new List<byte>();
         for (int i = 0; i < bits.Count; i += 8)

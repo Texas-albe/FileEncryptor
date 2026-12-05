@@ -19,7 +19,6 @@ namespace FileEncryptorMobile;
 public sealed class MusicPlaybackService : MediaSessionService
 {
     // MediaSessionService.onBind 只在这个 action 下走
-    // 那是「
     private const string BrowserAction = "android.media.browse.MediaBrowserService";
 
     private static bool s_running;
@@ -123,9 +122,8 @@ public sealed class MusicPlaybackService : MediaSessionService
             return;
         }
 
-        // session 必须挂到「已有播
-        // 0:00/0:00
-        // 打实例 hash
+        // session 必须挂到已有播放器上
+        // 位置卡在 0:00/0:00 时能看出没挂上
         MainApplication.LogD(MainApplication.TagMusic,
             $"service: player type={player.GetType().FullName}#{player.GetHashCode()}");
         MusicPlayerHost.ApplyPlaylist("service: before session");
@@ -203,11 +201,9 @@ public sealed class MusicPlaybackService : MediaSessionService
             $"created session with player state={player.PlaybackState} pwr={player.PlayWhenReady} items={player.MediaItemCount}");
 
         // 诊断
-        // 快照用来确认「命
-        // 打两次快照
+        // 快照用来确认命中，打两次对比
         var handler = new Handler(Looper.MainLooper!);
-        // 崩溃若发生
-        // 这条 500ms 存活日志
+        // 崩溃若发生，靠这条 500ms 存活日志定位
         handler.PostDelayed(() =>
             MainApplication.LogD(MainApplication.TagMusic, "session: 5 alive t+500ms"), 500);
         handler.PostDelayed(() =>
@@ -277,8 +273,7 @@ public sealed class MusicPlaybackService : MediaSessionService
         catch { return false; }
     }
 
-    // 诊断用
-    // 「通知里有没有
+    // 诊断用：看通知里有没有动作按钮
     private void LogNotificationActions(string stage)
     {
         try
@@ -333,9 +328,7 @@ public sealed class MusicPlaybackService : MediaSessionService
     {
         int restartIcon = Resource.Drawable.ic_fe_restart;
         int nextIcon = Resource.Drawable.ic_fe_music_next;
-        // 两个通道分工
-        // 构造参数 =
-        // 自绘图标 =
+        // 两个通道分工：构造参数给预置图标，自绘图标另走 res
         MainApplication.LogD(MainApplication.TagMusic,
             $"session: prefs icons restart=IconPrevious({CommandButton.IconPrevious})+res{restartIcon} " +
             $"next=IconNext({CommandButton.IconNext})+res{nextIcon}");

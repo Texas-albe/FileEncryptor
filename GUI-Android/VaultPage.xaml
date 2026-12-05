@@ -8,7 +8,7 @@
              Title="{local:Zh 加密库}">
 
     <ContentPage.ToolbarItems>
-        <!-- 主操作留在标题 -->
+        <!-- 主操作留在标题栏 -->
         <ToolbarItem Text="{local:Zh 恢复密钥}" Order="Secondary" Clicked="OnRecovery" />
         <ToolbarItem Text="{local:Zh 搜索}" Order="Secondary" Clicked="OnSearch" />
         <ToolbarItem Text="{local:Zh 收藏}" Order="Secondary" Clicked="OnFavorites" />
@@ -44,7 +44,7 @@
             </Grid>
         </Border>
 
-        <!-- 库目录信息 + 更改 -->
+        <!-- 库目录信息 + 更改按钮 -->
         <Grid Grid.Row="2" Padding="12,10" ColumnDefinitions="*,Auto" ColumnSpacing="{StaticResource SpaceLg}">
             <Label x:Name="DirLabel" Grid.Column="0" Text="{local:Zh 库目录：}"
                    Style="{StaticResource Caption}" VerticalOptions="Center"
@@ -109,7 +109,7 @@
                                 Style="{StaticResource SecondaryButton}" IsVisible="False" />
                         <Button Text="{local:Zh 使用恢复密钥解锁}" Clicked="OnUnlockRecovery"
                                 Style="{StaticResource SecondaryButton}" />
-                        <!-- 同一个按钮按开 -->
+                        <!-- 同一个按钮管开关 -->
                         <Button x:Name="BtnBioToggle" Text="{local:Zh 开启指纹或面容解锁}" Clicked="OnBioToggle"
                                 Style="{StaticResource QuietButton}" IsVisible="False" />
                         <Label x:Name="UnlockMsg" Style="{StaticResource ErrorText}" IsVisible="False" />
@@ -120,7 +120,7 @@
             <!-- 浏览 -->
             <Grid x:Name="BrowseView" RowDefinitions="Auto,Auto,Auto,*,Auto" IsVisible="False">
 
-                <!-- 索引损坏放行横 -->
+                <!-- 索引损坏放行横幅 -->
                 <Border Grid.Row="0" Padding="12,8"
                         BackgroundColor="{AppThemeBinding Light={StaticResource DangerBgLight}, Dark={StaticResource DangerBgDark}}"
                         Stroke="{AppThemeBinding Light={StaticResource DangerStrokeLight}, Dark={StaticResource DangerStrokeDark}}"
@@ -157,7 +157,7 @@
                     <CollectionView.ItemTemplate>
                         <DataTemplate x:DataType="services:VaultItem">
                             <SwipeView Threshold="80" SwipeEnded="OnSwipeEnded">
-                                <!-- 左滑到底直接选 -->
+                                <!-- 左滑到底直接选中 -->
                                 <SwipeView.RightItems>
                                     <SwipeItems Mode="Execute">
                                         <SwipeItemView WidthRequest="80"
@@ -228,7 +228,7 @@
                     </CollectionView.EmptyView>
                 </CollectionView>
 
-                <!-- 普通态 / 多选态底 -->
+                <!-- 普通态 / 多选态底栏 -->
                 <Grid Grid.Row="4" x:Name="NormalBar" Padding="12"
                       ColumnDefinitions="*,*,*" ColumnSpacing="{StaticResource GridGapSm}" IsVisible="True">
                     <Button Grid.Column="0" Text="{local:Zh 移入…}"
@@ -309,6 +309,30 @@
                         <Button Grid.Column="0" Text="{local:Zh 取消}" Clicked="OnRenameCancel"
                                 Style="{StaticResource SecondaryButton}" />
                         <Button Grid.Column="1" Text="{local:Zh 应用}" Clicked="OnRenameApply"
+                                Style="{StaticResource PrimaryButton}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- 新建目录 -->
+        <Grid RowDefinitions="*" x:Name="NewFolderOverlay" IsVisible="False"
+              BackgroundColor="{StaticResource Scrim}">
+            <Border Style="{StaticResource DialogCard}"
+                    Margin="{StaticResource DialogMargin}" MaximumWidthRequest="420"
+                    HorizontalOptions="Fill" VerticalOptions="Center">
+                <VerticalStackLayout Spacing="{StaticResource SpaceLg}">
+                    <Label Text="{local:Zh 新建目录}" Style="{StaticResource DialogTitle}" />
+                    <Border Style="{StaticResource FieldBorder}">
+                        <Entry x:Name="NewFolderName" Style="{StaticResource FieldEntry}"
+                               Placeholder="{local:Zh 目录名}" ReturnType="Done"
+                               Completed="OnNewFolderCompleted" />
+                    </Border>
+                    <Label x:Name="NewFolderErr" Style="{StaticResource Caption}" IsVisible="False" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="{StaticResource SpaceLg}" Margin="0,4,0,0">
+                        <Button Grid.Column="0" Text="{local:Zh 取消}" Clicked="OnNewFolderCancel"
+                                Style="{StaticResource SecondaryButton}" />
+                        <Button Grid.Column="1" Text="{local:Zh 创建}" Clicked="OnNewFolderApply"
                                 Style="{StaticResource PrimaryButton}" />
                     </Grid>
                 </VerticalStackLayout>

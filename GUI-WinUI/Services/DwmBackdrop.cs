@@ -1,6 +1,5 @@
-// 调 DWM 设置窗口系统
-// 原因
-// WinUI 3.1.x
+// 直接调 DWM 设窗口背景材质。托管那套 Window.SystemBackdrop 在这版 SDK 上走 composition，
+// 设完 DWM 侧读回来还是 NONE，等于没生效，只能硬设属性
 using System;
 using System.Runtime.InteropServices;
 
@@ -8,13 +7,12 @@ namespace FileEncryptorGUI.Services;
 
 internal static class DwmBackdrop
 {
-    // DWMWA_SYSTEMBACKDROP_TYPE = 38
+    // DWMWA_SYSTEMBACKDROP_TYPE = 38；DWMSBT_NONE = 1 关材质，MAINWINDOW = 2 是 Mica，TRANSIENTWINDOW = 3 是 Acrylic
     private const int AttrSystemBackdropType = 38;
 
-    // DWMSBT_MAIN = 1
-    private const int BackdropMica = 1;
-    // DWMSBT_TRANSIENTWINDOW = 2，即 Acrylic
-    private const int BackdropAcrylic = 2;
+    private const int BackdropNone = 1;
+    private const int BackdropMica = 2;
+    private const int BackdropAcrylic = 3;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(
@@ -24,7 +22,6 @@ internal static class DwmBackdrop
     private static extern int DwmGetWindowAttribute(
         IntPtr hwnd, int attr, out int value, int size);
 
-    // 返回当前系统背
     public static int Query(IntPtr hwnd)
     {
         int v = 0;
@@ -38,9 +35,10 @@ internal static class DwmBackdrop
         return DwmSetWindowAttribute(hwnd, AttrSystemBackdropType, ref v, sizeof(int));
     }
 
-    // 硬设 Mica
+    // 返回 DWM 的 HRESULT，0 表示成功
     public static int SetMica(IntPtr hwnd) => Set(hwnd, BackdropMica);
 
-    // 硬设 Acrylic
     public static int SetAcrylic(IntPtr hwnd) => Set(hwnd, BackdropAcrylic);
+
+    public static int SetNone(IntPtr hwnd) => Set(hwnd, BackdropNone);
 }

@@ -1,17 +1,10 @@
 // 视频播放原生层
-// 播放内核双轨
-// 容器尾部索引
-// 顺序窗口解密兜
-// 控制条全部是本
-// 崩溃根因
-// 再挂一
-// MediaController.Show 抛 BadTokenException 正好发生
-// 控制条全部作
-// 并逐处 try/catch 落盘
-// 版式对齐参考图
-// 保证可读
-// 。内边距
-// 全部
+// 播放内核双轨：MediaPlayer 打头，挂了再退到 Media3
+// 容器尾部索引：按文件尾部读索引表，Media3 那轨只能顺序读
+// 顺序解密兜底，Media3 那轨只能顺序读
+// 控制条全部是本层自己画的：MediaController.Show 抛 BadTokenException 时
+// 控制条会整个作废，所以这里逐处 try/catch 落盘
+// 版式对齐参考图，保证可读。四周内边距统一，全局一处常量
 using Android.Widget;
 using Microsoft.Maui.Storage;
 using GrowingFileDataSource = global::FileEncryptorMobile.Platforms.Android.GrowingFileDataSource;
@@ -63,7 +56,7 @@ public static partial class VideoPlayerHost
     private static RatioFrameLayout? _aspect;
     // 播放内核
     private static IVideoCore? _player;
-    // 库内流式源引用
+    // 库内流式源引用，播放时不落盘
     private static global::Android.Media.MediaDataSource? _stream;
     private static long _wdExported = -1;   // 看门狗导出推进
     // 内核降级计数
@@ -89,7 +82,7 @@ public static partial class VideoPlayerHost
     private static LinearLayout? _progressRow;
     // 手势中央提示
     private static TextView? _hint;
-    // 音量手势走 STREAM_MUSIC；拿
+    // 音量手势走 STREAM_MUSIC；拿到 AudioManager 才调得动
     private static global::Android.Media.AudioManager? _audio;
     // 版式缓存
     private static int _chromeW = -1, _chromeH = -1, _chromeVw = -1, _chromeVh = -1, _chromeMode = -1;
@@ -103,15 +96,13 @@ public static partial class VideoPlayerHost
     private static bool _uiHidden;
     private static bool _locked;
     private static bool _prepared;
-    // 正常播完 / 已释放
-    // 不能当成解码失
+    // 正常播完 / 已释放，不能当成解码失败
     private static bool _ended;
     private static bool _released;
     private static bool _havePlayIcon;
     private static bool _lastPlaying;
 
-    // 字幕
-    // 字幕视图是同一
+    // 字幕，字幕视图是同一个 TextView
     private static SubtitleTrack? _subtitle;
     private static TextView? _subtitleView;
     private static global::Android.OS.Handler? _subtitleHandler;
@@ -133,7 +124,7 @@ public static partial class VideoPlayerHost
     private static int _timerMinutes; // 0 = 未设置
     private static float _density = 1f;
 
-    // 返回 false 表示播放窗
+    // 返回 false 表示播放窗口没开起来
     public static bool Open(AActivity act, string path, string title,
         Action onExit, Action onEnded, Action<string> onError,
         global::Android.Media.MediaDataSource? stream = null,
@@ -258,7 +249,7 @@ public static partial class VideoPlayerHost
             bottomBar.AddView(progressRow, new LinearLayout.LayoutParams(
                 AViewGroup.LayoutParams.MatchParent, AViewGroup.LayoutParams.WrapContent));
 
-            // 按钮行放
+            // 按钮行放在底栏里，单独一个 FrameLayout 居中
             var buttonHost = new FrameLayout(act);
             var buttonRow = new LinearLayout(act) { Orientation = global::Android.Widget.Orientation.Horizontal };
             buttonRow.SetGravity(AGravity.CenterVertical);
@@ -351,7 +342,7 @@ public static partial class VideoPlayerHost
                 LeftMargin = Dp(24), RightMargin = Dp(24), BottomMargin = Dp(88),
             });
 
-            // 先把视图状态保
+            // 先把视图引用记到静态字段，手势回调要用
             _activity = act;
             _wm = wm;
             _root = root;
@@ -397,7 +388,7 @@ public static partial class VideoPlayerHost
                     AWindowManagerFlags.LayoutNoLimits | AWindowManagerFlags.NotFocusable),
                 AFormat.Transparent));
 
-            // 横竖屏/窗口尺寸
+            // 横竖屏/窗口尺寸变了要重排
             try
             {
                 root.LayoutChange += (_, _) => ApplyChrome();
@@ -405,10 +396,8 @@ public static partial class VideoPlayerHost
             }
             catch (Exception ex) { MainApplication.LogCaught("video-chrome", ex); }
 
-            // 画面手势
-            // 无位移点击仍只
-            // 控制层
-            // 画面层万一自己
+            // 画面手势：无位移的点击只当点击处理。
+            // 控制层和画面层共用同一个监听器，画面层万一自己吞了事件也不影响控制层
             try
             {
                 var vc = global::Android.Views.ViewConfiguration.Get(act);
@@ -472,7 +461,7 @@ public static partial class VideoPlayerHost
                 HideSubtitleNow();
                 HideMessage();
                 HideLoading(gen);
-                // 结束态只召唤控
+                // 结束态只召唤控制栏，不再自动藏
                 RevealUi(gen, false);
                 SafeInvoke(onEnded);
             }
@@ -505,7 +494,7 @@ public static partial class VideoPlayerHost
                 else if (_prepared) HideLoading(gen);
             }
 
-            // 失败或超
+            // 失败或超时，换内核重试
             void StartFallback(int g, string reason, Action<string> fail)
             {
                 if (g != s_gen || _fallbackStage >= 1 || _released) return;
@@ -540,7 +529,7 @@ public static partial class VideoPlayerHost
                     Fail(L10n.F("无法播放：兼容内核启动失败({0})。", reason), fail);
                     return;
                 }
-                // 降级后重挂看门
+                // 降级后重挂一个准备超时看门狗
                 Runnable? wd = null;
                 wd = new Runnable(() =>
                 {
@@ -609,11 +598,11 @@ public static partial class VideoPlayerHost
                 return L10n.F("无法播放：视频轨未能解码(ff={0},vf={1},trk={2})。", ff, vf, trk);
             }
 
-            // 内核1
+            // 内核1：MediaPlayer 那轨
             void StartCore1()
             {
                 if (gen != s_gen || _released) return;
-                // 上次降级
+                // 上次已经降级过就别再试这轨了
                 if (s_hintKey is not null && s_coreHint.TryGetValue(s_hintKey, out int hint) && hint >= 1)
                 {
                     MainApplication.LogNote("video-diag", $"core-hint stage={hint}");
@@ -728,7 +717,7 @@ public static partial class VideoPlayerHost
         }
     }
 
-    // 上一部/下一部回
+    // 上一部/下一部的回调
     private static Action? _onPrev;
     private static Action? _onNext;
     private static AView? _prevBtn;
@@ -902,7 +891,7 @@ public static partial class VideoPlayerHost
         _subtitleRunnable = null;
     }
 
-    // 文本变化才重设
+    // 文本变化才重设，别每帧刷
     private static void ApplySubtitleText(long positionMs)
     {
         var track = _subtitle;
@@ -1076,7 +1065,7 @@ public static partial class VideoPlayerHost
         return iv;
     }
 
-    // 统一走 Drawable.SetTint：不依赖
+    // 统一走 Drawable.SetTint，不依赖 AppCompat 那套
     private static void SetIcon(AActivity? act, ImageView? view, int resId, int tint,
         float density = 1f, bool shadow = false)
     {
@@ -1101,15 +1090,15 @@ public static partial class VideoPlayerHost
         return iv;
     }
 
-    // 顶栏标题 / 时间标
+    // 顶栏标题 / 时间标签加个阴影
     private static void AddTextShadow(TextView view, float density)
     {
         try { view.SetShadowLayer(2f * density, 0f, 1f * density, AColor.ParseColor("#66000000")); }
         catch (Exception ex) { MainApplication.LogCaught("video-text-shadow", ex); }
     }
 
-    // 已播放段颜色
-    // 与 Resources/Styles
+    // 已播放段颜色用主题色
+    // 与 Resources/Styles 一致
     private static AColor PrimaryColor(AActivity act)
     {
         try
@@ -1121,9 +1110,7 @@ public static partial class VideoPlayerHost
         return AColor.White;
     }
 
-    // 进度条
-    // 已播放段
-    // 拇指
+    // 进度条：已播放段 + 拇指
     private static global::Android.Widget.SeekBar MakeSeekBar(AActivity act, float density)
     {
         var seek = new global::Android.Widget.SeekBar(act);
@@ -1131,25 +1118,22 @@ public static partial class VideoPlayerHost
         {
             float line = Math.Max(2f, 1.5f * density);
 
-            // 不用 LayerDrawable +
-            // 而 SeekBar 只有
-            // 自己 new
-            // 改成一个自绘 Drawable
+            // 不用 LayerDrawable 叠，SeekBar 只有 ProgressDrawable 一个口子，
+            // 自己 new 一个自绘 Drawable 改上去
             seek.ProgressDrawable = new PlayedBarDrawable(
                 AColor.ParseColor("#99FFFFFF"), PrimaryColor(act), line);
 
             seek.SplitTrack = false;
             seek.SetThumb(new ThumbDrawable(11 * density, density));
             seek.ThumbOffset = (int)(5.5f * density + 0.5f);
-            // 圆点投影需要软
+            // 圆点投影得软件层才画得出来
             seek.SetLayerType(global::Android.Views.LayerType.Software, null);
         }
         catch (Exception ex) { MainApplication.LogCaught("video-seek-style", ex); }
         return seek;
     }
 
-    // 进度条本体
-    // SeekBar 每次进度变化
+    // 进度条本体，SeekBar 每次进度变化都要重画
     private sealed class PlayedBarDrawable : ADrawable
     {
         private const int LevelMax = 10000;
@@ -1189,14 +1173,14 @@ public static partial class VideoPlayerHost
             if (level <= 0) return;
             float frac = Math.Min(1f, level / (float)LevelMax);
             float right = b.Left + b.Width() * frac;
-            // 刚开始播放时至
+            // 刚开始播放时至多画一小段，别让已播放段整个塌掉
             if (right - b.Left < _line) right = Math.Min(b.Right, b.Left + _line);
             _paint.Color = _playedColor;
             _paint.Alpha = _alpha;
             canvas.DrawRoundRect(b.Left, top, right, bottom, _radius, _radius, _paint);
         }
 
-        // SeekBar 的 level 变化入口：不重
+        // SeekBar 的 level 变化入口：不重画进度条，自己刷
         protected override bool OnLevelChange(int level)
         {
             InvalidateSelf();
@@ -1284,9 +1268,7 @@ public static partial class VideoPlayerHost
         public override void SetColorFilter(AColorFilter? cf) => _paint.SetColorFilter(cf);
     }
 
-    // 横竖屏两套版式
-    // 基准一律是屏幕
-    // 底栏
+    // 横竖屏两套版式，基准一律是屏幕尺寸
     private static void ApplyChrome()
     {
         var root = _root;
@@ -1307,8 +1289,7 @@ public static partial class VideoPlayerHost
             int Dp(float v) => (int)(v * d + 0.5f);
             bool land = sw > sh;
 
-            // 顶栏
-            // 横竖屏同一套
+            // 顶栏，横竖屏同一套
             int topT = land ? Dp(6) : StatusBarHeight(act) + Dp(6);
             top.SetPadding(Dp(8), topT, Dp(8), 0);
 
@@ -1316,8 +1297,7 @@ public static partial class VideoPlayerHost
             int side = Dp(16);
             bottom.SetPadding(side, 0, side, land ? Dp(8) : NavBarHeight(act) + Dp(8));
 
-            // 五键行
-            // 横屏改成显式宽
+            // 五键行，横屏改成显式宽度
             var row = _buttonRow;
             if (row is not null)
             {
@@ -1380,7 +1360,7 @@ public static partial class VideoPlayerHost
             var lockBtn = _lockBtn;
             if (lockBtn is not null)
             {
-                // 锁定时显示闭合
+                // 锁定时显示闭合的锁图标
                 SetIcon(_activity, lockBtn,
                     _locked ? Resource.Drawable.ic_fe_lock : Resource.Drawable.ic_fe_unlock,
                     TintWhite, _density, true);
@@ -1391,13 +1371,12 @@ public static partial class VideoPlayerHost
         catch (Exception ex) { MainApplication.LogCaught("video-ui", ex); }
     }
 
-    // 控制栏显隐动画
-    // 隐藏动画结束
+    // 控制栏显隐动画，隐藏动画结束时把位移归位
     private static void AnimateBar(AView? v, bool show, bool? isBottom)
     {
         if (v is null) return;
         int Dp(float x) => (int)(x * _density + 0.5f);
-        // 顶栏负值上滑
+        // 顶栏往上滑出，底栏往下滑出
         float off = isBottom == true ? Dp(64) : Dp(132);
         float dir = isBottom == false ? -1f : 1f;
         try
@@ -1511,12 +1490,11 @@ public static partial class VideoPlayerHost
         if (schedule) ScheduleHide(gen);
     }
 
-    // 参考图
-    // 锁定状态
+    // 控制栏自动隐藏：3.5 秒没操作就收起来
     private static void ScheduleHide(int gen)
     {
         CancelHide();
-        // 播放结束控制栏
+        // 播放结束就不再藏了
         if (gen != s_gen || _panelOpen || _ended) return;
         bool playing = false;
         try { playing = _player?.IsPlaying ?? false; } catch { }
@@ -1700,7 +1678,7 @@ public static partial class VideoPlayerHost
         _ticker = null;
     }
 
-    // 进度/时长/
+    // 刷新进度、时长与播放/暂停图标
     private static void RefreshProgress(bool force)
     {
         var p = _player;
@@ -1710,7 +1688,7 @@ public static partial class VideoPlayerHost
             var seek = _seek;
             var cur = _curTime;
             var total = _totalTime;
-            // Duration 在未知时返回 TIME_UNSET，统
+            // Duration 在未知时返回 TIME_UNSET，统一当 0 处理
             long durL = 0;
             try { durL = p.Duration; } catch { durL = 0; }
             if (durL < 0) durL = 0;
@@ -1727,14 +1705,13 @@ public static partial class VideoPlayerHost
             if (seek is not null && !_seeking)
             {
                 seek.Progress = pos;
-                // 双保险
-                // 再按同一比例显
+                // 双保险：SeekBar 的 Progress 和自绘 Drawable 的 level 都设一遍
                 if (dur > 0) seek.ProgressDrawable?.SetLevel((int)(pos * 10000L / dur));
             }
             if (cur is not null) cur.Text = Fmt(pos);
             bool playing = false;
             try { playing = p.IsPlaying; } catch { }
-            // 图标只
+            // 图标只在播放状态变化时才换
             if (!_havePlayIcon || playing != _lastPlaying)
             {
                 _havePlayIcon = true;
@@ -1777,11 +1754,8 @@ public static partial class VideoPlayerHost
         catch { return 0; }
     }
 
-    // 画面手势
-    // 方向锁定
-    // 锁定
-    // 无位移
-    // 横向换算
+    // 画面手势：方向锁定，锁上之后只认横向换算
+    // 位移没超过 slop 就当没动
     private sealed class GestureTouchListener : Java.Lang.Object, AView.IOnTouchListener
     {
         private const int ModeNone = 0;
@@ -1977,8 +1951,7 @@ public static partial class VideoPlayerHost
         _watchdogRunnable = null;
     }
 
-    // MediaPlayer 适配器
-    // 承担
+    // MediaPlayer 适配器，承担第一轨的播放
     private sealed class PlaybackCore : Java.Lang.Object,
         global::Android.Media.MediaPlayer.IOnPreparedListener,
         global::Android.Media.MediaPlayer.IOnCompletionListener,
@@ -2025,7 +1998,7 @@ public static partial class VideoPlayerHost
             _mp.SetScreenOnWhilePlaying(true);
             _view = view;
             view.SurfaceTextureListener = this;
-            // attach 早于挂 listener 时系统
+            // attach 早于挂 listener 时系统已经把 surface 交出去了，得手动补一次
             if (view.IsAvailable && view.SurfaceTexture is global::Android.Graphics.SurfaceTexture st0)
                 OnSurfaceTextureAvailable(st0, view.Width, view.Height);
         }
@@ -2099,7 +2072,7 @@ public static partial class VideoPlayerHost
             global::Android.Media.MediaInfo what, int extra)
         {
             if (_released) return true;
-            // what=3 首帧开始渲染
+            // what=3 表示首帧开始渲染
             if ((int)what == 3)
                 MainApplication.LogNote("video-diag", "mp render-start");
             try { _onBuffering(what == global::Android.Media.MediaInfo.BufferingStart); }
@@ -2160,8 +2133,7 @@ public static partial class VideoPlayerHost
             try { (_stream as IAbortableStream)?.Abort(); } catch { }
             var mp = _mp;
             var stream = _stream;
-            // Abort 已
-            // 释放移后台
+            // Abort 已发出，释放挪到后台线程，别卡住调用方
             System.Threading.Tasks.Task.Run(() =>
             {
                 try { _surf?.Release(); } catch { }
@@ -2172,9 +2144,8 @@ public static partial class VideoPlayerHost
         }
     }
 
-    // Media3 兼容内核
-    // 库内源走顺序解
-    // Media3 分析监听
+    // Media3 兼容内核，库内源走顺序解密
+    // Media3 的分析监听：解码器名与首帧时间都要记进日志
     private sealed class VideoDiagListener : Java.Lang.Object,
         global::AndroidX.Media3.ExoPlayer.Analytics.IAnalyticsListener
     {
@@ -2227,11 +2198,11 @@ public static partial class VideoPlayerHost
         {
             _t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var factory = new NextRenderersFactory(act);
-            // 扩展模式开
+            // 扩展模式打开，ffmpeg 解码器挂上
             if (FfmpegLibrary.IsAvailable)
                 factory.SetExtensionRendererMode(DefaultRenderersFactory.ExtensionRendererModeOn);
             var builder = new ExoPlayerBuilder(act, factory);
-            // 顺序解密源禁大
+            // 顺序解密源不能开大缓冲，缓冲一大就得往后读
             var lc = new DefaultLoadControl.Builder()
                 .SetBufferDurationsMs(1500, 3000, 500, 1000)!
                 .SetTargetBufferBytes(8 * 1024 * 1024)!
@@ -2309,7 +2280,7 @@ public static partial class VideoPlayerHost
             _released = true;
             var p = _p;
             var ev = _events;
-            // release 内部 join 加载线程，移
+            // release 内部会 join 加载线程，挪到后台免得卡住调用方
             System.Threading.Tasks.Task.Run(() =>
             {
                 try { p.SetVideoTextureView(null); } catch { }
@@ -2319,8 +2290,7 @@ public static partial class VideoPlayerHost
         }
     }
 
-    // Media3 播放回调
-    // 每个回调
+    // Media3 播放回调，每个回调都要判一次代次
     private sealed class PlayerEvents : Java.Lang.Object, IPlayerListener
     {
         private const int StateBuffering = 2;
@@ -2377,8 +2347,7 @@ public static partial class VideoPlayerHost
         }
     }
 
-    // 顺序解密数据源
-    // 按数据源类型分
+    // 顺序解密数据源，按数据源类型分
     private sealed class SeqFactory : Java.Lang.Object, IDataSourceFactory
     {
         private readonly global::Android.Media.MediaDataSource _stream;
@@ -2450,7 +2419,7 @@ public static partial class VideoPlayerHost
         public override global::Android.Net.Uri? Uri => _uri;
     }
 
-    // 顺序解密数据源
+    // 库内顺序解密数据源
     private sealed class VaultSeqSource : BaseDataSource
     {
         private const int MaxChunk = 512 * 1024;
@@ -2568,8 +2537,7 @@ public static partial class VideoPlayerHost
             try { _onStop(); } catch { }
         }
     }
-// 视频比例容器
-// 未设比例或比例
+// 视频比例容器：未设比例或比例算不出来时按原样
 public sealed class RatioFrameLayout : FrameLayout
 {
     // 0 等比适配

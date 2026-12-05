@@ -6,7 +6,6 @@ using System.Text;
 
 namespace FileEncryptorGUI;
 
-// 终端标签页
 // 帧区替换显示 日志区滚动
 public sealed partial class TerminalTabView : UserControl
 {
@@ -22,7 +21,6 @@ public sealed partial class TerminalTabView : UserControl
         TerminalScroll.ContextFlyout = BuildContextMenu();
     }
 
-    // 右键菜单
     private MenuFlyout BuildContextMenu()
     {
         var copy = new MenuFlyoutItem { Text = L10n.T("复制全部") };
@@ -51,13 +49,11 @@ public sealed partial class TerminalTabView : UserControl
             FrameScroll.Visibility = Visibility.Visible;
     }
 
-    // 追加一段输出并
     public void Append(string text)
     {
         if (TerminalParagraph == null) return;
         TerminalParagraph.Inlines.Add(new Run { Text = text });
         _logRunCount++;
-        // 超限删最旧段
         if (_logRunCount > MaxRuns)
         {
             int drop = _logRunCount - MaxRuns;
@@ -65,7 +61,6 @@ public sealed partial class TerminalTabView : UserControl
                 TerminalParagraph.Inlines.RemoveAt(0);
             _logRunCount = TerminalParagraph.Inlines.Count;
         }
-        // 先走一次布局
         TerminalScroll?.UpdateLayout();
         TerminalScroll?.ChangeView(null, TerminalScroll.ScrollableHeight, null, true);
     }
@@ -79,7 +74,7 @@ public sealed partial class TerminalTabView : UserControl
     }
 
     // 输出全文
-    // 含帧区 在前
+    // 含帧区，帧区在前
     private string AllText()
     {
         var sb = new StringBuilder();

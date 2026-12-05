@@ -1,5 +1,4 @@
 // 收藏书签
-// 不写入库内
 using System.Text.Json;
 using FileEncryptorMobile.Platforms.Android;
 
@@ -22,7 +21,6 @@ public static class VaultFavorites
 
     public static bool Contains(VaultService v, string rel) => Load(v).Contains(rel);
 
-    // 切换收藏状态
     public static bool Toggle(VaultService v, string rel)
     {
         var list = Load(v);

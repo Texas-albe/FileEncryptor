@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="FileEncryptorMobile.TextEditorPage"
+             xmlns:local="clr-namespace:FileEncryptorMobile"
+             Title="{local:Zh 文本编辑}">
+
+    <Grid x:Name="RootGrid" RowDefinitions="Auto,Auto,*,Auto">
+
+        <VerticalStackLayout Grid.Row="0" Spacing="4" Margin="0,0,0,8">
+            <Label x:Name="LblName" Style="{StaticResource DialogTitle}"
+                   LineBreakMode="TailTruncation" />
+            <Label x:Name="LblMeta" Style="{StaticResource Caption}" />
+        </VerticalStackLayout>
+
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="{StaticResource GridGapSm}" Margin="0,0,0,8">
+            <Button Grid.Column="0" x:Name="BtnSave" Text="{local:Zh 保存}"
+                    Style="{StaticResource SmallPrimaryButton}" Clicked="OnSave" />
+            <Label Grid.Column="1" x:Name="LblPage" Style="{StaticResource Caption}"
+                   HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+            <Button Grid.Column="2" x:Name="BtnReload" Text="{local:Zh 重新载入}"
+                    Style="{StaticResource SmallSecondaryButton}" Clicked="OnReload" />
+        </Grid>
+
+        <!-- 左：行号列。软换行拆出来的续行不编号，用 ↳ 标出 -->
+        <ScrollView Grid.Row="2" x:Name="ScrollView" Padding="8,6,8,6"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceMutedLight}, Dark={StaticResource SurfaceMutedDark}}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <VerticalStackLayout Grid.Column="0" x:Name="GutterBox" Spacing="0"
+                                     WidthRequest="40" HorizontalOptions="Start" />
+                <VerticalStackLayout Grid.Column="1" x:Name="TextBox" Spacing="0" />
+            </Grid>
+        </ScrollView>
+
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="{StaticResource GridGapSm}" Margin="0,8,0,0">
+            <Button Grid.Column="0" x:Name="BtnPrev" Text="{local:Zh 上一页}"
+                    Style="{StaticResource SmallSecondaryButton}" Clicked="OnPrev" />
+            <Label Grid.Column="1" x:Name="LblStatus" Style="{StaticResource Caption}"
+                   HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+            <Button Grid.Column="2" x:Name="BtnNext" Text="{local:Zh 下一页}"
+                    Style="{StaticResource SmallSecondaryButton}" Clicked="OnNext" />
+        </Grid>
+    </Grid>
+</ContentPage>

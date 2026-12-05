@@ -1,4 +1,4 @@
-// fe_service
+// fe_service：把 FE-Mounter 注册为 Windows 服务（开机自启），供盘符常驻。
 #include "fe_common.h"
 #include <cstdio>
 #include <cstring>
@@ -8,12 +8,11 @@
 #endif
 
 #if defined(_WIN32)
-// 服务名必须
-// 与进程内 FspServiceRun 名字匹
+// 服务名必须与 FspServiceRun 的 L"FE-Mount" 一致：WinFSP 服务模型要求 SCM 注册名
 const char* kSvcName = "FE-Mount";
 
-// 服务
-// 注册
+// 服务以 LocalSystem 运行时工作目录是 %SystemRoot%\System32，相对路径会解析错→
+// 注册前把 vault/pass-file 绝对化，否则服务进程 v.open 失败秒退。
 static std::string abs_path(const std::string& p) {
     if (p.empty() || p.find(':') != std::string::npos || p[0] == '/' || p[0] == '\\') return p;
     wchar_t buf[MAX_PATH];
@@ -25,9 +24,6 @@ static std::string abs_path(const std::string& p) {
 bool install_service(const std::string& vault0, const std::string& drive,
                      const std::string& passfile0, const char* svcname, std::string& err) {
     std::string vault = abs_path(vault0);
-    // §4.1 默认锁定
-    // 支持开机自解锁
-    // 开机即挂载
     wchar_t self[MAX_PATH];
     if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) { err = "GetModuleFileName failed"; return false; }
     std::wstring cmd = L"\"";
@@ -59,8 +55,8 @@ bool uninstall_service(const char* svcname, std::string& err) {
 
 #else  // Linux
 
-// Linux 常驻
-// 不用系统级 unit 是刻
+// Linux 常驻：systemd --user unit（无需 root，用户级自启）。
+// 不用系统级 unit 是刻意选择：库路径/挂载点属用户数据，用户级 unit 免 root 且能按用户隔离。
 static std::string unit_name_for(const std::string& vault) {
     uint64_t h = 0xcbf29ce484222325ULL;
     for (char c : vault) { h ^= (unsigned char)c; h *= 0x100000001b3ULL; }
@@ -75,7 +71,6 @@ static std::string unit_dir() {
     return std::string(home ? home : ".") + "/.config/systemd/user";
 }
 
-// M1
 static bool mkdir_p(const std::string& d) {
     if (d.empty()) return false;
     std::string cur;
@@ -94,7 +89,6 @@ static bool mkdir_p(const std::string& d) {
     return true;
 }
 
-// M2
 static bool unit_path_safe(const std::string& p) {
     for (char c : p)
         if (c == '\n' || c == '\r' || c == '%' || c == '$' || c == '`') return false;
@@ -104,7 +98,6 @@ static bool unit_path_safe(const std::string& p) {
 bool install_service(const std::string& vault0, const std::string& mountpoint,
                      const std::string& passfile0, std::string& err) {
     if (!getenv("XDG_RUNTIME_DIR") && access("/run/systemd/system", F_OK) != 0) {
-        // 无 user manager 时 unit 写
         if (access("/run/user", F_OK) != 0) {
             err = "systemd user manager unavailable (need systemd session; e.g. run under a normal login session)";
             return false;
@@ -118,7 +111,7 @@ bool install_service(const std::string& vault0, const std::string& mountpoint,
     std::string dir = unit_dir();
     if (!mkdir_p(dir)) { err = "cannot create " + dir; return false; }
 
-    // 绝对路径
+    // 绝对路径：unit 的工作目录不是调用者 cwd，相对路径会解析到 $HOME
     char cwd[4096];
     std::string vault = vault0, passfile = passfile0;
     if (!vault.empty() && vault[0] != '/') {
@@ -127,7 +120,6 @@ bool install_service(const std::string& vault0, const std::string& mountpoint,
     if (!passfile.empty() && passfile[0] != '/') {
         if (getcwd(cwd, sizeof cwd)) passfile = std::string(cwd) + "/" + passfile;
     }
-    // M2
     if (!unit_path_safe(mountpoint) || !unit_path_safe(vault) || !unit_path_safe(passfile)) {
         err = "path contains characters unsafe for systemd unit (newline, '%', '$', '`')";
         return false;

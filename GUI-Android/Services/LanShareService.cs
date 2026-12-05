@@ -1,14 +1,6 @@
 // 局域网只读共享
-// 鉴权分两段
-// /api/pair
-// /api/login
-// 防「只知道密码
-// 配对码每次启动
-// 防同网段中间人
-// 与手机界面显示
-// 传输
-// 按 512KB 随机读
-// 同一浏览器
+// 鉴权分两段：/api/pair 换令牌，/api/login 用令牌
+// 传输走 TLS
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -39,20 +31,17 @@ public sealed class LanShareService : IDisposable
     private const string RateKey = "lan_rate_bps";
     private const string DevKey = "lan_max_devices";
 
-    // 配对码字母表
     private const string CodeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
     // 单次共享绝
     private const int MaxSessionMinutes = 60;
 
-    // 空闲自动锁库
     public static int IdleMinutes
     {
         get => Math.Clamp(Preferences.Default.Get(IdleKey, 1), 1, 60);
         set => Preferences.Default.Set(IdleKey, Math.Clamp(value, 1, 60));
     }
 
-    // 下载限速档位
     public static int RateBytesPerSec
     {
         get => Math.Clamp(Preferences.Default.Get(RateKey, 0), 0, 100 * 1024 * 1024);
@@ -94,7 +83,6 @@ public sealed class LanShareService : IDisposable
     public volatile string LastTransferText = ""; // 最近一次传输
     public bool Running => _listener is not null;
 
-    // 配对码轮换 / 停服 /
     public event Action? StateChanged;
 
     public LanShareService(VaultService vault) => _vault = vault;
@@ -167,7 +155,6 @@ public sealed class LanShareService : IDisposable
             LastTransferText = "";
             VaultService.SessionLocked -= OnVaultLocked;
             if (Current == this) Current = null;
-            // 断开全部活动连
             toClose = _conns.Keys.ToArray();
             _conns.Clear();
         }
@@ -184,7 +171,6 @@ public sealed class LanShareService : IDisposable
 
     private void OnVaultLocked()
     {
-        // 库一旦锁定
         Stop();
     }
 
@@ -235,7 +221,6 @@ public sealed class LanShareService : IDisposable
             new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
         var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-10),
             DateTimeOffset.UtcNow.AddHours(24));
-        // SslStream 在部分平台要求
         try
         {
             byte[] pfx = cert.Export(X509ContentType.Pfx);
@@ -259,7 +244,6 @@ public sealed class LanShareService : IDisposable
         return sb.ToString();
     }
 
-    // 一次性配对码
     private static string NewPairCode()
     {
         var sb = new StringBuilder(8);
@@ -298,7 +282,6 @@ public sealed class LanShareService : IDisposable
 
     private bool Cancelled => _cts?.IsCancellationRequested == true;
 
-    // 设备数上限
     private bool DeviceLimitReached(string ip)
     {
         int limit = MaxDevices;
@@ -383,7 +366,6 @@ public sealed class LanShareService : IDisposable
                 long prog = Volatile.Read(ref _lastProgressTicks);
                 // 仅实际进度续期
                 if (prog > _lastReq.Ticks) _lastReq = new DateTime(prog, DateTimeKind.Utc);
-                // 会话绝对上限
                 bool expired = now - _sessionStartUtc >= TimeSpan.FromMinutes(MaxSessionMinutes);
                 if (!expired && now - _lastReq < TimeSpan.FromMinutes(IdleMinutes)) continue;
                 // 到点先停服
@@ -610,7 +592,6 @@ public sealed class LanShareService : IDisposable
         bool ok;
         try
         {
-            // native 只读口令比
             var zbuf = Encoding.UTF8.GetBytes(pwd + "\0");
             try { ok = _vault.VerifyPassword(zbuf); }
             finally { Array.Clear(zbuf); }
@@ -803,7 +784,6 @@ public sealed class LanShareService : IDisposable
     }
 
     // 内置页面
-    // 页面内绝不包含
     private byte[] PageBytes()
     {
         if (_page is not null) return _page;

@@ -10,6 +10,7 @@ public partial class CreditsPage : ContentPage
     {
         InitializeComponent();
         LblTitle.Text = L10n.F("FileEncryptor v{0} — 鸣谢", AppInfo.Current.VersionString);
+        DialogPageChrome.ApplyCard(this, modal: true);
     }
 
     private async void OnLinkTapped(object? sender, TappedEventArgs e)

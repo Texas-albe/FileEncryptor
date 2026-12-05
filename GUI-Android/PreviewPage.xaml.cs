@@ -1,7 +1,4 @@
-// 只读文本 / 十六进
-// 每页只读固定窗
 // 文本页
-// 十六进制页
 using System.Text;
 using FileEncryptorMobile.Services;
 
@@ -65,7 +62,6 @@ public partial class PreviewPage : ContentPage
         bool paged = _size > (ulong)PageBytes;
         BtnPrev.IsVisible = BtnNext.IsVisible = paged;
         LblOffset.IsVisible = paged;
-        // 当前模式用选
         MarkMode(BtnText, !_hex);
         MarkMode(BtnHex, _hex);
         _ = LoadPageAsync();
@@ -111,7 +107,6 @@ public partial class PreviewPage : ContentPage
 
     private void OnNext(object? sender, EventArgs e)
     {
-        // 下一页起点
         if (_nextEof || _nextOff == 0 || _nextOff >= _size) return;
         if (_nextOff <= _off) return;   // 防御
         _back.Add(_off);
@@ -127,7 +122,6 @@ public partial class PreviewPage : ContentPage
         try
         {
             Content.Text = L10n.T("读取中…");
-            // 只读当前页窗口
             int want = _off >= _size ? 0 : (int)Math.Min((ulong)PageBytes, _size - _off);
             byte[] data = want <= 0
                 ? Array.Empty<byte>()
@@ -180,8 +174,6 @@ public partial class PreviewPage : ContentPage
 
     private sealed record TextPage(string Text, ulong Next, bool Eof, bool Binary, TextEncoding? Detected);
 
-    // 从当前窗口里切
-    // 只在后台线程调
     private static TextPage BuildTextPage(byte[] data, ulong off, int want, TextEncoding enc, bool probe)
     {
         bool eof = data.Length < want;
@@ -190,7 +182,6 @@ public partial class PreviewPage : ContentPage
         TextEncoding? detected = null;
         if (off == 0)
         {
-            // BOM 每次回到首页
             if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
             {
                 use = TextEncoding.Utf8; start = 3;
@@ -247,7 +238,6 @@ public partial class PreviewPage : ContentPage
         return new(s, eof ? off + (ulong)data.Length : off + (ulong)even, eof, false, detected);
     }
 
-    // 无换行
     private static int Utf8SafeCut(byte[] d, int at)
     {
         int cut = at;
@@ -260,7 +250,6 @@ public partial class PreviewPage : ContentPage
         return cut - 1 + len <= at ? at : cut - 1;
     }
 
-    // 二进制探测只看
     private static bool LooksBinary(byte[] data, int probe)
     {
         int bad = 0;
@@ -296,7 +285,6 @@ public partial class PreviewPage : ContentPage
 
     private static string FormatHex(byte[] data, ulong baseOff)
     {
-        // 行数硬上限
         int limit = Math.Min(data.Length, HexMaxLines * 16);
         var sb = new StringBuilder(limit * 5 + 64);
         for (int i = 0; i < limit; i += 16)

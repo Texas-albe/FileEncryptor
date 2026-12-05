@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Microsoft.UI.Xaml.Controls"
     xmlns:models="using:FileEncryptorGUI.Models">
-    <Grid ColumnDefinitions="*,2*" Margin="16,12,16,8" ColumnSpacing="12">
+    <!-- 命令预览放主页底部，横跨两列卡片 -->
+    <Grid RowDefinitions="*,Auto">
+    <!-- 卡片离窗口边沿留 8px -->
+    <Grid Grid.Row="0" ColumnDefinitions="*,2*" Margin="8,8,8,0" ColumnSpacing="12">
 
         <!-- 左侧：文件选择 -->
         <controls:Border Grid.Column="0" x:Name="LeftPanel" x:FieldModifier="public"
@@ -13,35 +16,36 @@
                 <TextBlock Grid.Row="0" Text="文件选择" Style="{StaticResource AppSectionHeaderTextStyle}"
                            Margin="0,0,0,12" />
                 <controls:ListView Grid.Row="1" x:Name="FileList" x:FieldModifier="public"
-                                   ItemsSource="{Binding ViewModel.InputPaths}"
                                    Background="Transparent" BorderThickness="0"
                                    AllowDrop="True"
-                                   DragOver="OnFileListDragOver" Drop="OnFileListDrop">
+                                   DragOver="OnFileListDragOver" Drop="OnFileListDrop"
+                                   ContainerContentChanging="OnFileListContainerChanging">
                     <controls:ListView.ItemContainerStyle>
                         <Style TargetType="controls:ListViewItem">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="8,4" />
+                            <!-- 列表行不要再自带 8px 左内边距，否则比右边的「任务设置」整块内缩一格 -->
+                            <Setter Property="Padding" Value="0,4" />
                         </Style>
                     </controls:ListView.ItemContainerStyle>
                     <controls:ListView.ItemTemplate>
                         <DataTemplate>
                             <CheckBox HorizontalAlignment="Stretch"
-                                      Loaded="OnItemLoaded"
                                       Checked="OnItemCheckedChanged" Unchecked="OnItemCheckedChanged">
-                                <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock TextTrimming="CharacterEllipsis" />
                             </CheckBox>
                         </DataTemplate>
                     </controls:ListView.ItemTemplate>
                 </controls:ListView>
                 <StackPanel Grid.Row="2" Margin="0,12,0,0" Spacing="8">
+                    <!-- 两个按钮占同一整行，各撑一半。排成上下两行像两个独立区块，挤左下角又显得空 -->
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                         <Button Grid.Column="0" Content="添加文件..." Click="OnAddFiles" HorizontalAlignment="Stretch" />
                         <Button Grid.Column="1" Content="添加目录..." Click="OnAddDir" HorizontalAlignment="Stretch" />
                     </Grid>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                        <Button Content="预览..." Click="OnPreviewClicked"
+                        <Button Content="预览..." Click="OnPreviewClicked" Padding="4,5,4,6"
                                 ToolTipService.ToolTip="仅查看密文内容，不写出解密文件" />
-                        <Button Content="清空" Click="OnClearFiles" />
+                        <Button Content="清空" Click="OnClearFiles" Padding="4,5,4,6" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
@@ -213,7 +217,7 @@
                                     </controls:ComboBox>
                                     <CheckBox x:Name="ChkForce" x:FieldModifier="public" Content="覆盖已存在文件" Checked="OnOptionChanged" Unchecked="OnOptionChanged" VerticalAlignment="Center" />
                                     <CheckBox x:Name="ChkPack" x:FieldModifier="public" Content="打包为单个文件" Checked="OnOptionChanged" Unchecked="OnOptionChanged"
-                                              VerticalAlignment="Center" IsEnabled="{Binding ViewModel.PackAvailable}"
+                                              VerticalAlignment="Center"
                                               ToolTipService.ToolTip="将整个目录树或多个文件打包为单个文件，不删除源文件" />
                                     <CheckBox x:Name="ChkSplit" x:FieldModifier="public" Content="分卷输出" Checked="OnOptionChanged" Unchecked="OnOptionChanged"
                                               VerticalAlignment="Center" ToolTipService.ToolTip="将密文切分为多个 .001/.002 分卷；解密时任选一卷即可自动合并" />
@@ -320,5 +324,22 @@
                 </Border>
             </Grid>
         </controls:Border>
+    </Grid>
+
+    <!-- 命令预览：只在主页出现，横跨两列 -->
+    <Border Grid.Row="1"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0" Padding="12,8">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+            <TextBlock Grid.Column="0" Text="命令预览" Style="{StaticResource AppCaptionTextStyle}"
+                       VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" x:Name="CommandPreviewBox" IsReadOnly="True" TextWrapping="NoWrap"
+                     FontFamily="Consolas, Cascadia Mono, Microsoft YaHei Mono, monospace"
+                     Height="36" Padding="6,4,6,12"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled" />
+        </Grid>
+    </Border>
     </Grid>
 </UserControl>

@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "snapshot",
+    "title": {
+      "text": "留个后手",
+      "text_en": "Backup Plan",
+      "text_ru": "План Б"
+    },
+    "description": {
+      "text": "创建一次加密盘快照",
+      "text_en": "Create a vault snapshot",
+      "text_ru": "Создать снимок хранилища"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:snapshot_created"
+    }
+  }
+}

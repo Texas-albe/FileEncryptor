@@ -1,4 +1,4 @@
-// SAF 公共接口
+// SAF 公共接口：状态码 / 目录项 / 流 / 后端 / 工厂
 #pragma once
 
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// 状态码
+// 状态码（负数为错，借鉴 vdisk.h 的编码风格）
 enum SafStatus {
     SAF_OK         = 0,
     SAF_E_BADARG   = -1,    // 参数非法
@@ -77,13 +77,11 @@ public:
     virtual SafStatus truncate_file(const std::string&, uint64_t) { return SAF_E_NOTIMPL; }
     virtual SafStatus rename_file(const std::string&, const std::string&) { return SAF_E_NOTIMPL; }
 
-    // 通用能力增强
-    // 创建符号链接
+    // ---- 通用能力增强：符号链接 / 权限位 / 随机写 ----
     // 不支持
     virtual SafStatus symlink(const std::string& target, const std::string& vpath) {
         (void)target; (void)vpath; return SAF_E_NOTIMPL;
     }
-    // 读符号链接目标
     virtual SafStatus readlink(const std::string& vpath, std::string& out_target) {
         (void)vpath; (void)out_target; return SAF_E_NOTIMPL;
     }
@@ -97,27 +95,24 @@ public:
     virtual bool can_chmod()  const { return false; }
     virtual bool can_seek()   const { return false; }   // 流支持 seek
 
-    // 完整性校验能力
-    // 置 true 表示上层可依
+    // 完整性校验能力：后端对读取数据做逐块校验（加密盘底层 AEAD，篡改即失败）。
     virtual bool can_integrity_check() const { return false; }
-    // 安全擦除能力
+    // 安全擦除能力：后端提供 secure_wipe 语义（当前仅本地后端未来支持）。
     virtual bool can_secure_wipe() const { return false; }
 };
 
-// 逻辑路径规范化
+// 逻辑路径规范化：'/' 分隔、无前导分隔符、拒绝 ".." 与空段
 bool saf_path_normalize(const std::string& in, std::string& out);
 
-// URI 拆分
+// URI 拆分：无 scheme 视为本地裸路径
 bool saf_uri_split(const std::string& uri, std::string& scheme, std::string& rest);
 
-// 本地文件系统
+// 本地文件系统后端（root 为逻辑根，UTF-8）
 std::shared_ptr<StorageBackend> saf_open_local_fs(const std::string& root);
 
-// 打开单个本
 SafStatus saf_open_native_file(const std::string& path, char mode,
                                std::shared_ptr<Stream>& out);
 
-// 管道 / 流式传输原
 struct SafPumpProgress {
     std::function<void(uint64_t)> on_bytes;   // 实际写出
     std::function<bool()>         cancelled;  // 返回 true 立即中止
@@ -128,17 +123,17 @@ SafStatus saf_open_stdio(char mode, std::shared_ptr<Stream>& out);
 // 内存流
 SafStatus saf_open_memory_read(const uint8_t* data, uint64_t n, std::shared_ptr<Stream>& out);
 SafStatus saf_open_memory_write(std::vector<uint8_t>& sink, std::shared_ptr<Stream>& out);
-// 通用分块泵送
+// 通用分块泵送：src→dst；src_skip>0 跳过源前缀（续传）；回填实际搬运字节数
 SafStatus saf_pump(Stream& src, Stream& dst, uint64_t src_skip,
                    const SafPumpProgress& prog, uint64_t* out_copied);
 
-// 按 URI 选后端
-// vault
+// 按 URI 选后端：file://、裸路径 → 本地；archive:// → 归档只读
+// vault:// 需密码才能解锁，走下面的带密码重载
 SafStatus saf_open_backend(const std::string& uri, std::shared_ptr<StorageBackend>& out);
 SafStatus saf_open_backend_with_password(const std::string& uri,
                                          const std::string& passphrase,
                                          std::shared_ptr<StorageBackend>& out);
 
-// 编码工具
+// 编码工具：Windows 走宽字符，POSIX 原样透传
 std::wstring saf_utf8_to_wide(const std::string& s);
 std::string saf_wide_to_utf8(const std::wstring& w);

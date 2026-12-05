@@ -45,5 +45,25 @@
             <Button Grid.Column="3" Content="任务历史..." Click="OnOpenTaskHistory"
                     Height="30" Padding="10,0" VerticalAlignment="Center" />
         </Grid>
+
+        <!-- 进度浮层：跑批量任务时在窗口内弹出，不另开窗口也不抢焦点 -->
+        <Grid x:Name="ProgressOverlay" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"
+              Background="#66000000">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MinWidth="420" Padding="24,20" CornerRadius="8"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="正在处理..." Style="{StaticResource AppSectionHeaderTextStyle}" />
+                    <ProgressBar x:Name="RunProgressBar" Minimum="0" Maximum="100" Height="6" />
+                    <TextBlock x:Name="RunProgressDetail" Style="{StaticResource AppCaptionTextStyle}" />
+                    <Button Content="取消" Click="OnCancelClicked" HorizontalAlignment="Right" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 成就浮层：挂在窗口里 别单开 -->
+        <Grid x:Name="AchievementOverlay" Grid.Row="0" Grid.RowSpan="2" />
     </Grid>
 </Window>

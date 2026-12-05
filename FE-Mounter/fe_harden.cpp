@@ -1,10 +1,4 @@
-// P0-1 进程对象 DACL 加固
 // 背景
-// 父进程传入自定
-// 使同机其他非特
-// 口令、派生密钥
-// 失败一律静默
-// POSIX 无对应机制
 
 #include "fe_common.h"
 #include <cstdio>
@@ -15,10 +9,7 @@
 #include <vector>
 #endif
 
-// P1-2 镜像加载策略
-// 三条策略一起开
 // NoRemoteImages 禁止
-// NoLowMandatoryLabelImages 禁止加载完整性
 // PreferSystem32Images 系统 DLL 一律
 // 必须
 void fe_harden_image_load_policy() {
@@ -32,10 +23,8 @@ void fe_harden_image_load_policy() {
 #endif
 }
 
-// P1-3 禁崩溃转储
 // 做法
 // wer.dll 动态加载
-// bAllUsers 需要管理员权限
 void fe_harden_no_crash_dump() {
 #ifdef _WIN32
     HMODULE wer = LoadLibraryW(L"wer.dll");
@@ -98,7 +87,6 @@ void fe_harden_process_dacl() {
                         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                         NULL, NULL, dacl, NULL);
         LocalFree(dacl);
-        // 低危 B 组
         if (rc != ERROR_SUCCESS)
             fprintf(stderr, "[fe] harden: process DACL tighten failed (SetSecurityInfo err=%lu)\n",
                     (unsigned long)rc);

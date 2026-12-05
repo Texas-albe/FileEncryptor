@@ -32,6 +32,31 @@
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="WerExclusions" />
       <ComponentRef Id="PtdFileAssociation" />
+      <ComponentRef Id="AchIconBadLuck" />
+      <ComponentRef Id="AchIconFirstDecrypt" />
+      <ComponentRef Id="AchIconFirstEncrypt" />
+      <ComponentRef Id="AchIconFirstMount" />
+      <ComponentRef Id="AchIconMusicComplete" />
+      <ComponentRef Id="AchIconMusicPlay" />
+      <ComponentRef Id="AchIconPqc" />
+      <ComponentRef Id="AchIconRoot" />
+      <ComponentRef Id="AchIconShare" />
+      <ComponentRef Id="AchIconSnapshot" />
+      <ComponentRef Id="AchSfxPling" />
+      <ComponentRef Id="AchSfxPlingWav" />
+      <ComponentRef Id="AchStoryBadLuck" />
+      <ComponentRef Id="AchStoryFirstDecrypt" />
+      <ComponentRef Id="AchStoryFirstEncrypt" />
+      <ComponentRef Id="AchStoryFirstMount" />
+      <ComponentRef Id="AchStoryMusicComplete" />
+      <ComponentRef Id="AchStoryMusicPlay" />
+      <ComponentRef Id="AchStoryPqc" />
+      <ComponentRef Id="AchStoryRoot" />
+      <ComponentRef Id="AchStoryShare" />
+      <ComponentRef Id="AchStorySnapshot" />
+      <ComponentRef Id="MusicTrackLovveHikkamorgRemix" />
+      <ComponentRef Id="MusicTrackMONTAGEMPARA" />
+      <ComponentRef Id="AchPackJson" />
       <!-- 加密盘挂载组件：与 vdisk.dll 捆绑（FE-Mounter 必须 dlopen 它，两者必须同装同卸）。
            CLI 本身不依赖 vdisk.dll，故不选此功能只影响盘符挂载，GUI 会自动隐藏加密盘入口。 -->
       <Feature Id="VaultFeature" Title="Encrypted vault mounting (FE-Mounter)" Level="1"
@@ -96,6 +121,15 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="FileEncryptor (Qt)">
         <Directory Id="REDISTDIR" Name="redist" />
+      <!-- 成就与音乐资源 -->
+      <Directory Id="dir_achievements" Name="achievements">
+        <Directory Id="dir_ach_story" Name="story" />
+        <Directory Id="dir_ach_assets" Name="assets">
+          <Directory Id="dir_ach_icons" Name="icons" />
+          <Directory Id="dir_ach_sfx" Name="sfx" />
+        </Directory>
+      </Directory>
+      <Directory Id="dir_Musics" Name="Musics" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
@@ -208,6 +242,82 @@
                      Value="&quot;[#MainExeFile]&quot;,0" Type="string" />
       <RegistryValue Root="HKCR" Key="FileEncryptor.Qt.ptd\shell\open\command"
                      Value="&quot;[#MainExeFile]&quot; &quot;%1&quot;" Type="string" />
+    </Component>
+
+    <Component Id="AchIconBadLuck" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\bad_luck.png" />
+    </Component>
+    <Component Id="AchIconFirstDecrypt" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\first_decrypt.png" />
+    </Component>
+    <Component Id="AchIconFirstEncrypt" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\first_encrypt.png" />
+    </Component>
+    <Component Id="AchIconFirstMount" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\first_mount.png" />
+    </Component>
+    <Component Id="AchIconMusicComplete" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\music_complete.png" />
+    </Component>
+    <Component Id="AchIconMusicPlay" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\music_play.png" />
+    </Component>
+    <Component Id="AchIconPqc" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\pqc.png" />
+    </Component>
+    <Component Id="AchIconRoot" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\root.png" />
+    </Component>
+    <Component Id="AchIconShare" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\share.png" />
+    </Component>
+    <Component Id="AchIconSnapshot" Directory="dir_ach_icons">
+      <File Source="$(var.PublishDir)achievements\assets\icons\snapshot.png" />
+    </Component>
+    <Component Id="AchSfxPling" Directory="dir_ach_sfx">
+      <File Source="$(var.PublishDir)achievements\assets\sfx\pling.ogg" />
+    </Component>
+    <Component Id="AchSfxPlingWav" Directory="dir_ach_sfx">
+      <File Source="$(var.PublishDir)achievements\assets\sfx\pling.wav" />
+    </Component>
+    <Component Id="AchStoryBadLuck" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\bad_luck.json" />
+    </Component>
+    <Component Id="AchStoryFirstDecrypt" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\first_decrypt.json" />
+    </Component>
+    <Component Id="AchStoryFirstEncrypt" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\first_encrypt.json" />
+    </Component>
+    <Component Id="AchStoryFirstMount" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\first_mount.json" />
+    </Component>
+    <Component Id="AchStoryMusicComplete" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\music_complete.json" />
+    </Component>
+    <Component Id="AchStoryMusicPlay" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\music_play.json" />
+    </Component>
+    <Component Id="AchStoryPqc" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\pqc.json" />
+    </Component>
+    <Component Id="AchStoryRoot" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\root.json" />
+    </Component>
+    <Component Id="AchStoryShare" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\share.json" />
+    </Component>
+    <Component Id="AchStorySnapshot" Directory="dir_ach_story">
+      <File Source="$(var.PublishDir)achievements\story\snapshot.json" />
+    </Component>
+    <Component Id="MusicTrackLovveHikkamorgRemix" Directory="dir_Musics">
+      <File Source="$(var.PublishDir)Musics\Lovve (Hikkamorg Remix).mp3" />
+    </Component>
+    <Component Id="MusicTrackMONTAGEMPARA" Directory="dir_Musics">
+      <File Source="$(var.PublishDir)Musics\MONTAGEM PARA.mp3" />
+    </Component>
+    <Component Id="AchPackJson" Directory="INSTALLFOLDER">
+      <File Source="$(var.PublishDir)pack.json" />
     </Component>
   </Fragment>
 

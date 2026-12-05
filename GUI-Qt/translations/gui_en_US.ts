@@ -1576,9 +1576,9 @@ Pick an existing folder, or create it manually.</translation>
         <translation>Encryption password</translation>
     </message>
     <message>
-        <location filename="../src/MainWindow.cpp" line="3040"/>
-        <source>--- 执行结束（退出码 %1） ---</source>
-        <translation>--- Execution finished (exit code %1) ---</translation>
+        <location filename="../src/MainWindow.cpp" line="3238"/>
+        <source>--- 执行结束（退出码 %1）：%2 ---</source>
+        <translation>--- Finished (exit code %1): %2 ---</translation>
     </message>
     <message>
         <location filename="../src/MainWindow.cpp" line="2392"/>
@@ -2009,6 +2009,41 @@ Enable full file name restoration.
         <location filename="../src/MainWindow.cpp" line="251"/>
         <source>跟随系统</source>
         <translation>Follow system</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="439"/>
+        <source>成功。</source>
+        <translation>Succeeded.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="440"/>
+        <source>失败（退出码 %1）。</source>
+        <translation>Failed (exit code %1).</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="441"/>
+        <source>参数或用法有误（退出码 %1）。</source>
+        <translation>Bad arguments or usage (exit code %1).</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="442"/>
+        <source>口令或密钥不对（退出码 %1），密文也可能被改过。</source>
+        <translation>Wrong password or key (exit code %1); the ciphertext may also be tampered with.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="443"/>
+        <source>文件读写失败（退出码 %1），查一下路径、权限和磁盘空间。</source>
+        <translation>File I/O failed (exit code %1); check the path, permissions and free space.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="444"/>
+        <source>部分成功（退出码 %1），有一部分文件没处理成。</source>
+        <translation>Partially done (exit code %1); some files were not processed.</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="445"/>
+        <source>操作被中止（退出码 %1）。</source>
+        <translation>Cancelled (exit code %1).</translation>
     </message>
 </context>
 <context>
@@ -2593,6 +2628,113 @@ If the vault is currently mounted, unmount it first.</translation>
     <message>
         <source>检测到有调试器附加到本程序。若非你本人操作，请立即退出并检查系统安全；程序功能不受影响。</source>
         <translation>A debugger is attached to this program. If this was not you, exit now and check your system's security. Program functionality is unaffected.</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsDialog</name>
+    <message>
+        <source>设置</source>
+        <translation>Settings</translation>
+    </message>
+    <message>
+        <source>外观</source>
+        <translation>Appearance</translation>
+    </message>
+    <message>
+        <source>主题</source>
+        <translation>Theme</translation>
+    </message>
+    <message>
+        <source>浅色</source>
+        <translation>Light</translation>
+    </message>
+    <message>
+        <source>深色</source>
+        <translation>Dark</translation>
+    </message>
+    <message>
+        <source>跟随系统</source>
+        <translation>Follow system</translation>
+    </message>
+    <message>
+        <source>语言</source>
+        <translation>Language</translation>
+    </message>
+    <message>
+        <source>切换后立即生效并重新锁定加密库。默认跟随系统。</source>
+        <translation>Takes effect immediately and re-locks the vault. Follows the system by default.</translation>
+    </message>
+    <message>
+        <source>视图设置...</source>
+        <translation>View settings...</translation>
+    </message>
+    <message>
+        <source>成就</source>
+        <translation>Achievements</translation>
+    </message>
+    <message>
+        <source>完成日常操作解锁成就，进度保存在本机。</source>
+        <translation>Unlock achievements by doing everyday tasks; progress is stored locally.</translation>
+    </message>
+    <message>
+        <source>成就面板...</source>
+        <translation>Achievements panel...</translation>
+    </message>
+    <message>
+        <source>关于</source>
+        <translation>About</translation>
+    </message>
+    <message>
+        <source>本地文件加密工具：数据与密钥都在本机，不会上传。</source>
+        <translation>A local file encryption tool: your data and keys stay on this device and are never uploaded.</translation>
+    </message>
+    <message>
+        <source>检查更新...</source>
+        <translation>Check for updates...</translation>
+    </message>
+    <message>
+        <source>鸣谢...</source>
+        <translation>Credits...</translation>
+    </message>
+    <message>
+        <source>新手教程...</source>
+        <translation>Quick start...</translation>
+    </message>
+    <message>
+        <source>README 摘要...</source>
+        <translation>README summary...</translation>
+    </message>
+    <message>
+        <source>诊断</source>
+        <translation>Diagnostics</translation>
+    </message>
+    <message>
+        <source>审计日志用哈希链和外部锚点防篡改。</source>
+        <translation>The audit log uses a hash chain and external anchors to detect tampering.</translation>
+    </message>
+    <message>
+        <source>校验审计日志...</source>
+        <translation>Verify audit log...</translation>
+    </message>
+    <message>
+        <source>重新检测 CLI 程序</source>
+        <translation>Re-detect the CLI program</translation>
+    </message>
+    <message>
+        <source>编辑 CLI 配置</source>
+        <translation>Edit CLI configuration</translation>
+    </message>
+    <message>
+        <source>作者的小巧思</source>
+        <translation>A little something from the author</translation>
+    </message>
+    <message>
+        <source>音乐播放器...</source>
+        <translation>Music player...</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
     </message>
 </context>
 </TS>

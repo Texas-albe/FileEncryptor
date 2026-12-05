@@ -6,7 +6,6 @@ using FileEncryptorGUI.Services;
 namespace FileEncryptorGUI;
 
 // 可滚动
-// 内容超出可视区
 public sealed partial class ScrollOutputDialog : ContentDialog
 {
     public ScrollOutputDialog(string title, string body, bool monospace = true)
@@ -25,7 +24,7 @@ public sealed partial class ScrollOutputDialog : ContentDialog
             IsTextSelectionEnabled = true,
         };
         if (monospace)
-            tb.FontFamily = new FontFamily("Consolas, Cascadia Mono, Microsoft YaHei Mono, monospace");
+            tb.FontFamily = Services.FontStack.Mono;
 
         var scroller = new ScrollViewer
         {
@@ -33,7 +32,6 @@ public sealed partial class ScrollOutputDialog : ContentDialog
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             MaxHeight = 480,
-            // 横向滚动条是浮
             Padding = new Thickness(0, 4, 0, 16),
         };
 

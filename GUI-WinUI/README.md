@@ -4,7 +4,7 @@ Windows 平台的 FileEncryptor 图形界面，基于 **WinUI 3 (Windows App SDK
 
 Linux 平台的 Qt6 版本见 [`../GUI-Qt/`](../GUI-Qt/)。
 
-- 程序版本 **3.2.0**（配套 CLI 3.2.0）。
+- 程序版本 **3.3.0**（配套 CLI 3.3.0）。
 
 ## 项目定位
 
@@ -13,8 +13,8 @@ Linux 平台的 Qt6 版本见 [`../GUI-Qt/`](../GUI-Qt/)。
 | 项目 | 产物 | 技术栈 |
 |---|---|---|
 | `../CLI/` | `FileEncryptorCLI.exe` | C++17 / CMake / libsodium |
-| **本项目** | `FileEncryptorGUI-3.2.0-WinUI-Windows.msi` | C# / .NET 8 / WinUI 3 |
-| `../GUI-Qt/` | `FileEncryptorGUI-3.2.0-Qt-Linux` | C++ / Qt6 |
+| **本项目** | `FileEncryptorGUI-3.3.0-WinUI-Windows.msi` | C# / .NET 8 / WinUI 3 |
+| `../GUI-Qt/` | `FileEncryptorGUI-3.3.0-Qt-Linux` | C++ / Qt6 |
 
 ## 功能
 
@@ -61,3 +61,71 @@ MSI 安装包由 WiX v4 构建（`installer/`），安装到 `%ProgramFiles%\Fil
 ## 共享资源
 
 图标引用自 `../GUI-Qt/logogui.ico`，不重复存放。
+
+---
+
+## English Version
+
+# FileEncryptor GUI (WinUI 3)
+
+The Windows graphical interface for FileEncryptor, based on **WinUI 3 (Windows App SDK 1.5)** and **.NET 8** (C#).
+
+For the Linux Qt6 version, see [`../GUI-Qt/`](../GUI-Qt/).
+
+- Program version **3.3.0** (paired with CLI 3.3.0).
+
+## Project Scope
+
+This project is the Windows GUI shell for FileEncryptor. It invokes `FileEncryptorCLI.exe` as a child process to perform the actual encryption and decryption. The GUI does not link against the cryptographic core; all cryptographic logic resides in the CLI project.
+
+| Project | Artifact | Tech Stack |
+|---|---|---|
+| `../CLI/` | `FileEncryptorCLI.exe` | C++17 / CMake / libsodium |
+| **This project** | `FileEncryptorGUI-3.3.0-WinUI-Windows.msi` | C# / .NET 8 / WinUI 3 |
+| `../GUI-Qt/` | `FileEncryptorGUI-3.3.0-Qt-Linux` | C++ / Qt6 |
+
+## Features
+
+- Symmetric encryption/decryption (XChaCha20-Poly1305 / AEGIS-256), with the passphrase injected securely via stdin
+- Asymmetric encryption (X25519 + ChaCha20-Poly1305), multiple recipients
+- Batch encryption/decryption (recursive directory traversal, automatically skipping already-existing valid outputs)
+- Key generation / passphrase-derived key pairs / public key export
+- v6 container key rotation (rewrap)
+- zstd compression
+- Frosted-glass (Acrylic) background, with support for custom background images
+- Theme switching: choose Light / Dark / Follow System from the "View" menu; the change takes effect immediately and is remembered
+- File-list checkboxes: only checked entries participate in execution
+- Built-in terminal: automatically opens the corresponding tab when a task starts, showing the actual CLI command invoked and its runtime output (progress, results, prompts) in real time, with no separate console window popping up
+- UI languages Simplified Chinese / English / Русский; switching takes effect immediately without a restart
+- Task history: clear all, delete via right-click, double-click to replay all parameters
+- Task-completion summary dialog (elapsed time, average speed, size after encryption, completed/skipped/failed)
+- Passphrase strength assessment, passphrase confirmation, built-in show-passphrase button
+- Drag-and-drop files, SHA256 checksum manifest
+- Preview decryption: opens a new window showing the contents of the ciphertext without writing out a decrypted file
+
+## Passphrase Residue in Memory (Known Limitation)
+
+.NET managed `string` is immutable and GC-managed, so intermediate copies of the passphrase created during UI interaction and parameter assembly cannot be reliably zeroed (`SecureString` is no longer recommended for new development on .NET Core). What the project already does: the byte array written to the child process's stdin is cleared with `Array.Clear` in a `finally` block; crash logs record only the exception type and message, not object contents; history records do not store passphrases. The residue window is confined to this process's managed heap — it is never written to disk and never enters argv / environment variables. When stronger guarantees are required, use `PasswordBox` instead (`SecurePassword` uses unmanaged memory).
+
+## Building
+
+Requires the **.NET 8 SDK** and Visual Studio 2026 (with the "Desktop development with .NET" workload installed).
+
+```powershell
+# Option 1: open ../FileEncryptor.slnx in VS2026 (default Release x64)
+# Option 2: command line (using VS's MSBuild, with the x64 platform specified)
+& "E:\Microsoft Visual Studio\MSBuild\Current\Bin\MSBuild.exe" FileEncryptorGUI.WinUI3.csproj /p:Configuration=Release /p:Platform=x64 /t:Build
+
+# Publish self-contained deployment + MSI installer package
+.\build.cmd publish
+```
+
+## Packaging
+
+The MSI installer package is built with WiX v4 (`installer/`), installs to `%ProgramFiles%\FileEncryptor\`, and includes Start menu and desktop shortcuts.
+
+On startup the CLI is detected automatically; if it is not found, a dialog prompts with the expected file name and offers retry and download entry points.
+
+## Shared Resources
+
+The icon is referenced from `../GUI-Qt/logogui.ico` and is not stored again.

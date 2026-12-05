@@ -1,7 +1,5 @@
 // 应用级音乐播放
-// 离开设置页、切 Tab、进
-// 或进入视频播放
-// 承载系统媒体控
+// 离开设置页、切 Tab、进入视频播放都不停，承载系统媒体控制
 using Android.Content;
 using AndroidX.Media3.Common;
 using AndroidX.Media3.ExoPlayer;
@@ -9,6 +7,7 @@ using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Storage;
 using AApplication = global::Android.App.Application;
 using FileEncryptorMobile.Services;
+using FileEncryptor.Achievements;
 
 namespace FileEncryptorMobile;
 
@@ -29,21 +28,23 @@ public static class MusicPlayerHost
     private static readonly string[] AudioExts =
         { ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav" };
 
-    // 播放列表一次性
+    // 播放列表一次性全量缓在内存里
     private static readonly List<MediaItem> s_items = new();
     private static readonly List<string> s_titles = new();
     private static readonly List<string> s_artists = new();
     private static readonly List<byte[]?> s_covers = new();
 
     private static IPlayer? s_player;
-    // 具体类型引用
+    // 具体类型引用，写操作用它
     // 写操作
     private static IExoPlayer? s_exo;
     private static IPlayerListener? s_listener;
     private static bool s_started;          // 已尝试初始化
     private static bool s_failed;
+    // 拖过这轮不算数
+    private static bool s_seekedThisTrack;
 
-    // 播放状态 / 曲目 / 模
+    // 播放状态 / 曲目 / 模式变了就发这个
     public static event Action? Changed;
 
     // 循环 / 随机
@@ -55,7 +56,7 @@ public static class MusicPlayerHost
     public static bool Failed => s_failed;
 
     // 模式
-    // 才能立刻反映到
+    // 才能立刻反映到界面
     public static bool ShuffleEnabled
     {
         get { try { return s_player?.ShuffleModeEnabled ?? false; } catch { return false; } }
@@ -104,7 +105,7 @@ public static class MusicPlayerHost
         get { try { return s_player?.IsPlaying ?? false; } catch { return false; } }
     }
 
-    // 是否处于「应当出
+    // 是否处于「应当出声」状态
     public static bool WantsPlayback
     {
         get
@@ -137,7 +138,7 @@ public static class MusicPlayerHost
     private static async Task InitializeAsync()
     {
         // 流程必须
-        // 结果是有曲目、没
+        // 结果是有曲目、没有曲目的两种情况都要区分
         try
         {
             await InitializeCoreAsync();
@@ -185,7 +186,7 @@ public static class MusicPlayerHost
                 metadataBuilder.MaybeSetArtworkData(meta.cover, MediaMetadata.PictureTypeFrontCover);
             var metadata = metadataBuilder.Build();
             var itemBuilder = new MediaItem.Builder();
-            // 文件名含空格/括
+            // 文件名带空格括号也别自己拼，FromFile 会转义
             var uri = global::Android.Net.Uri.FromFile(new Java.IO.File(meta.path));
             itemBuilder.SetUri(uri);
             itemBuilder.SetMediaId(uri.ToString());
@@ -270,7 +271,7 @@ public static class MusicPlayerHost
                 MainApplication.LogW(MainApplication.TagMusic,
                     L10n.F("cmd play: playerItems=0（内存列表={0}），列表下发未生效", s_items.Count));
             }
-            if (player.PlaybackState == StateEnded) player.SeekTo(0, 0);
+            if (player.PlaybackState == StateEnded) { player.SeekTo(0, 0); s_seekedThisTrack = false; }
             if (player.PlaybackState == StateIdle)
             {
                 MainApplication.LogW(MainApplication.TagMusic, "cmd play: state=idle, re-prepare");
@@ -281,9 +282,26 @@ public static class MusicPlayerHost
                 $"cmd play: state={state}->{player.PlaybackState} items={player.MediaItemCount} dur={player.Duration} " +
                 $"pos={player.CurrentPosition} pwr={player.PlayWhenReady} isPlaying={player.IsPlaying} vol={player.Volume}");
             if (BackgroundPlayEnabled) MusicPlaybackService.Start();
+            // 兜底：回调没进来也能触发
+            _ = CheckPlayAchievement();
         }
         catch (Exception ex) { MainApplication.LogCaught("music-toggle", ex); }
         Raise();
+    }
+
+    // 播放成功后再查一次 真出声才算
+    private static async Task CheckPlayAchievement()
+    {
+        try
+        {
+            await Task.Delay(200);
+            if (s_player?.IsPlaying == true)
+            {
+                MainApplication.LogNote("ach-music", "play via command-side");
+                Services.AchievementService.Observe(AdvEvents.MusicPlay);
+            }
+        }
+        catch (Exception ex) { MainApplication.LogCaught("ach-music", ex); }
     }
 
     // 只负责暂停
@@ -316,6 +334,7 @@ public static class MusicPlayerHost
         try
         {
             s_player?.SeekTo(next, 0);
+            s_seekedThisTrack = false;
             MainApplication.LogD(MainApplication.TagMusic, $"cmd next: {current}->{next} mode={mode} count={count}");
         }
         catch (Exception ex) { MainApplication.LogCaught("music-next", ex); }
@@ -335,13 +354,14 @@ public static class MusicPlayerHost
 
     public static void SeekTo(long ms)
     {
+        s_seekedThisTrack = true;
         try { s_player?.SeekTo(ms); }
         catch (Exception ex) { MainApplication.LogCaught("music-seek", ex); }
         Raise();
     }
 
     // 应用退到后台
-    // 开关关闭 → 暂停并
+    // 开关关闭 → 暂停并停掉通知栏
     public static void OnAppBackground()
     {
         MainApplication.LogD(MainApplication.TagMusic,
@@ -399,9 +419,8 @@ public static class MusicPlayerHost
 
     // 内部实现
 
-    // 唯一
-    // media3 的 Player.setMediaItems
-    // 「调用不报错但 MediaItemCount 恒
+    // 唯一入口：media3 的 Player.setMediaItems
+    // 调用不报错但 MediaItemCount 恒为 0，说明播放器没接上
     internal static bool ApplyPlaylist(string stage)
     {
         var exo = s_exo;
@@ -436,14 +455,14 @@ public static class MusicPlayerHost
             }
 
             // 集合封送
-            // 调用不报错但 MediaItemCount 恒
+            // 调用不报错但 MediaItemCount 恒为 0
             exo.SetMediaItem(s_items[0], true);
             for (int i = 1; i < s_items.Count; i++) exo.AddMediaItem(s_items[i]);
             ApplyMode(exo, Mode);
             if (exo.PlaybackState == StateIdle || exo.PlaybackState == StateEnded) exo.Prepare();
             LogPlaylistResult(L10n.F("{0}: 下发立即", stage), exo);
 
-            // 列表落到播放线
+            // 列表落到播放队列有延迟，200ms 后再查一次
             MainThread.BeginInvokeOnMainThread(async () =>
             {
                 try
@@ -477,7 +496,7 @@ public static class MusicPlayerHost
         catch (Exception ex) { MainApplication.LogCaught("music-playlist", ex); }
     }
 
-    // 关键状态一次性
+    // 关键状态一次性快照，出问题靠它对
     internal static void LogSnapshot(string stage)
     {
         var player = s_player;
@@ -500,8 +519,8 @@ public static class MusicPlayerHost
         catch (Exception ex) { MainApplication.LogCaught("music-snapshot", ex); }
     }
 
-    // ExoPlayer 的列表/Prepare 是异步落
-    // 复核已并入 ApplyPlaylist，这里
+    // ExoPlayer 的列表/Prepare 是异步落地，别当场查结果
+    // 复核已并入 ApplyPlaylist，这里不用再重复一遍
 
     internal static IPlayer? EnsurePlayer()
     {
@@ -640,13 +659,28 @@ public static class MusicPlayerHost
     // Media3 回调
     private sealed class PlayerEvents : Java.Lang.Object, IPlayerListener
     {
+        // 4=STATE_ENDED 列表循环根本到不了 兜底留着
         public void OnPlaybackStateChanged(int playbackState)
         {
             MainApplication.LogD(MainApplication.TagMusic,
                 $"state: {playbackState} items={s_player?.MediaItemCount} isPlaying={s_player?.IsPlaying} " +
                 $"pwr={s_player?.PlayWhenReady} pos={s_player?.CurrentPosition} dur={s_player?.Duration} " +
                 $"err={(s_player?.PlayerError is null ? "none" : s_player.PlayerError.ErrorCodeName)}");
+            // 非循环播完才算听完整曲
+            if (playbackState == 4 && !s_seekedThisTrack) FireComplete("state-ended");
             Raise();
+        }
+
+        // 自然切下一曲 循环模式只有这里能抓到听完
+        public void OnPositionDiscontinuity(PlayerPositionInfo? oldPos, PlayerPositionInfo? newPos, int reason)
+        {
+            MainApplication.LogNote("ach-music", $"discontinuity reason={reason}");
+            // reason=0 自动过渡 手动切曲不算 妈的别乱触发
+            if (reason == 0)
+            {
+                if (!s_seekedThisTrack) FireComplete("auto-transition");
+                s_seekedThisTrack = false;
+            }
         }
 
         public void OnMediaItemTransition(MediaItem? mediaItem, int reason)
@@ -654,6 +688,22 @@ public static class MusicPlayerHost
             MainApplication.LogD(MainApplication.TagMusic,
                 $"item: index={s_player?.CurrentMediaItemIndex} reason={reason} title=\"{Title}\"");
             Raise();
+        }
+
+        // 真出声才算
+        public void OnIsPlayingChanged(bool isPlaying)
+        {
+            MainApplication.LogNote("ach-music", $"playing={isPlaying}");
+            if (isPlaying)
+            {
+                Services.AchievementService.Observe(AdvEvents.MusicPlay);
+            }
+        }
+
+        private static void FireComplete(string via)
+        {
+            MainApplication.LogNote("ach-music", $"complete via {via}");
+            Services.AchievementService.Observe(AdvEvents.MusicComplete);
         }
 
         // 外部

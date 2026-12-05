@@ -1,7 +1,4 @@
-// FE-Mounter — 加密盘 holder 进程
-// 本文件只做「命令
-// fe_common.h 共享声明   fe_vdisk  加载/工
-// fe_service 服务注册   fe_winfsp
+// fe_service 服务注册；fe_winfsp 文件系统
 #include "fe_common.h"
 #include <cstdio>
 #include <cstring>
@@ -58,7 +55,6 @@ static int fe_read(const char* path, char* buf, size_t size, off_t off, struct f
     return (int)len;
 }
 
-// M6 写支持
 static int fe_write(const char* path, const char* buf, size_t size, off_t off, struct fuse_file_info*) {
     if (!g_rw) return -EROFS;
     uint64_t len = size;
@@ -74,7 +70,7 @@ static int fe_truncate(const char* path, off_t size, struct fuse_file_info*) {
     if (st != VDISK_OK) return -EIO;
     return 0;
 }
-static int fe_unlink(const char* path, struct fuse_file_info*) {
+static int fe_unlink(const char* path) {
     if (!g_rw) return -EROFS;
     VDiskStatus st = g_v.delete_file(g_h, path);
     if (st == VDISK_E_NOTFOUND) return -ENOENT;
@@ -119,9 +115,9 @@ int main(int argc, char** argv) {
     SetConsoleCP(CP_UTF8);
 #endif
     // 进程加固
-    fe_harden_image_load_policy();   // P1-2 禁远程/低 IL 镜像
-    fe_harden_process_dacl();        // P0-1 收紧进程对象 DACL
-    fe_harden_no_crash_dump();       // P1-3 排除出 WER
+    fe_harden_image_load_policy();   // 禁远程/低 IL 镜像
+    fe_harden_process_dacl();        // 收紧进程对象 DACL
+    fe_harden_no_crash_dump();       // 排除出 WER
     if (argc < 2) { usage(); return 1; }
     std::string mode = argv[1];
     std::string vault, pass, passfile, vpath, lib, tmp;
@@ -150,10 +146,8 @@ int main(int argc, char** argv) {
     std::string mountpoint;
     if (mode == "mount" || mode == "winmount" || mode == "install-service") { mountpoint = fuse_args.empty() ? "" : fuse_args[0]; }
 
-    // M5 多库注册表
     if (mode == "vaults") {
         std::string sub = fuse_args.empty() ? "list" : fuse_args[0];
-        // P1-2
         if (sub == "status") return vaults_status_json();
         if (sub == "batch") {
             std::string cmd = (fuse_args.size() > 1) ? fuse_args[1] : std::string();
@@ -177,11 +171,7 @@ int main(int argc, char** argv) {
     }
 
     if (mode == "power-test") {
-        // P2-2 诊断
-        // power-test register
-        // power-test suspend            模拟「即
-        // power-test resume             模拟「已恢
-        // power-test check              打印两个标
+        // power-test register / suspend / resume / check
         std::string sub = fuse_args.empty() ? "register" : fuse_args[0];
         if (sub == "register") {
             power_register();
@@ -229,7 +219,6 @@ int main(int argc, char** argv) {
             if (fuse_args.size() < 2) { fprintf(stderr, "ipc-call idle needs <seconds>\n"); return 1; }
             req = std::string("idle ") + fuse_args[1];
         } else if (cmd == "suspend") {
-            // M8 暂时不锁定
             // 走取消分支
             if (fuse_args.size() < 2) { fprintf(stderr, "ipc-call suspend needs <minutes>\n"); return 1; }
             req = std::string("suspend ") + fuse_args[1];
@@ -268,13 +257,11 @@ int main(int argc, char** argv) {
     }
 
 #if FE_HAVE_WINFSP
-    // 「进程本身即服务」
     if (mode == "winmount") {
         if (mountpoint.empty()) { fprintf(stderr, "winmount needs a drive letter or directory mountpoint (e.g. winmount V: or winmount C:\\mnt)\n"); return 1; }
         std::string mp = mountpoint;
         // 盘符规范化
-        // 跨会话/跨窗口
-        // 含路径分隔符
+        // 跨会话/跨窗口可见，规避 DefineDosDeviceW 会话盘符在跨进程访问时 I/O 进不来的问题）。
         if (mp.find_first_of("\\/:") == std::string::npos) {
             std::string letter = (mp.size() == 2 && mp[1] == ':') ? std::string(1, mp[0]) : mp;
             if (letter.size() != 1 || !((letter[0] >= 'A' && letter[0] <= 'Z') || (letter[0] >= 'a' && letter[0] <= 'z'))) {
@@ -295,7 +282,6 @@ int main(int argc, char** argv) {
     VDiskHandle* h = v.open(vault.c_str());
     if (!h) { fprintf(stderr, "vdisk_open failed (not a vault?)\n"); return 3; }
 
-    // M4 恢复密钥
     if (mode == "recovery") {
         std::string sub = fuse_args.empty() ? "" : fuse_args[0];
         if (sub == "gen") {
@@ -348,7 +334,6 @@ int main(int argc, char** argv) {
 
     if (v.unlock(h, pass.c_str(), 0) != VDISK_OK) { fprintf(stderr, "unlock failed (wrong passphrase?)\n"); v.close(h); return 4; }
 
-    // M5
     if (idle_timeout > 0 && v.set_idle_timeout) v.set_idle_timeout(h, idle_timeout);
     if (cache_bytes > 0 && v.set_read_cache) v.set_read_cache(h, cache_bytes, cache_ahead);
 
@@ -393,7 +378,6 @@ int main(int argc, char** argv) {
         printf("BENCH %s iters=%d total=%.1fms avg=%.2fms\n",
                relock_flag ? "cold(relock)" : "warm(lru)", bench_iters, ms, ms / (bench_iters ? bench_iters : 1));
     } else if (mode == "m5test") {
-        // M5 自测
         if (vpath.empty()) vpath = "/a.txt";
         int bad = 0;
         auto probe = [&](const char* what, VDiskStatus want) {
@@ -425,7 +409,7 @@ int main(int argc, char** argv) {
                 if (v.read_file(h, vpath.c_str(), 0, b.data(), &lb) != VDISK_OK) { printf("read(cached) failed\n"); bad++; }
                 else if (la != lb || memcmp(a.data(), b.data(), (size_t)la) != 0) { printf("cache content mismatch\n"); bad++; }
                 else printf("%-30s -> identical(%lluB)\n", "cache: vs direct read", (unsigned long long)la);
-                // 锁定必须清掉明
+                // 锁定必须清掉明文段缓存：清不干净这里就会读到脏数据
                 v.lock(h); v.unlock(h, pass.c_str(), 0);
                 if (v.read_file(h, vpath.c_str(), 0, c.data(), &lc) != VDISK_OK) { printf("read(after relock) failed\n"); bad++; }
                 else if (lc != la || memcmp(a.data(), c.data(), (size_t)la) != 0) { printf("post-lock content mismatch\n"); bad++; }
@@ -435,7 +419,6 @@ int main(int argc, char** argv) {
         printf(bad ? "M5TEST_FAIL(%d)\n" : "M5TEST_OK\n", bad);
         rc = bad ? 7 : 0;
     } else if (mode == "m6test") {
-        // M6 自测
         int bad = 0;
         v.mount_rw(h, "/");   // 显式置可写标志
         std::string tp = "/m6_probe.txt";
@@ -503,13 +486,10 @@ int main(int argc, char** argv) {
             if (rw_flag) v.mount_rw(h, mountpoint.c_str());
             else         v.mount_readonly(h, mountpoint.c_str());
             g_v = v; g_h = h;
-            // §5.1 控制面
             g_ipc_v = &v; g_ipc_h = &g_h; g_ipc_unlocked = true; g_ipc_stop = false;
             std::thread(ipc_server_thread).detach();
             // 卸载
             g_ipc_eject_hook = []() { _exit(0); };
-            // 挂载点位置参数
-            // 其余 -f/-o 等原样转发
             std::vector<char*> raw;
             raw.push_back(argv[0]);
             for (char* p : fuse_args) {

@@ -1,4 +1,3 @@
-// 本应用产出
 using Microsoft.Maui.Storage;
 using System.Text.Json;
 
@@ -40,7 +39,6 @@ internal static class OutputRegistry
         }
     }
 
-    // 只返回清单内、仍
     public static List<string> InDir(string dir)
     {
         string root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar)

@@ -19,6 +19,7 @@ using System.Security.Principal;
 using FileEncryptorGUI.Services;
 using FileEncryptorGUI.Models;
 using FileEncryptorGUI.ViewModels;
+using FileEncryptor.Achievements;
 using WinRT.Interop;
 using System.Runtime.InteropServices;
 
@@ -28,10 +29,8 @@ public sealed partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; } = new();
     private readonly ImageBrush _backgroundBrush = new();
-    // 锁定盘访问事件
     private DispatcherQueueTimer? _lockTimer;
     private bool _unlockPromptActive;   // 解锁框重复弹出
-    // 同 vault 解锁弹窗节流
     private readonly Dictionary<string, DateTime> _unlockPromptTimes = new();
 
     [DllImport("user32.dll")]
@@ -53,7 +52,6 @@ public sealed partial class MainWindow : Window
     private readonly List<HomeTabView> _homeTabs = new();
     private readonly List<TerminalTabView> _terminalTabs = new();
 
-    // 主页工作区初值
     internal void InitHomeView(HomeTabView v)
     {
         v.ChkForce.IsChecked = true;
@@ -63,13 +61,10 @@ public sealed partial class MainWindow : Window
         v.ModeCombo.SelectedIndex = 0;
         v.SourceCombo.SelectedIndex = 0;
         v.WrapAlgCombo.SelectedIndex = 0;
-        // 加密盘目录默认
         var lastVault = (App.Settings.Current.LastVaultDir ?? "").Trim();
         if (lastVault.Length > 0 && Directory.Exists(lastVault)) v.VaultDirEdit.Text = lastVault;
     }
 
-
-    // 主页工作区
     // 既有代码
     public HomeTabView ActiveHome { get; private set; } = null!;
 
@@ -145,18 +140,22 @@ public sealed partial class MainWindow : Window
     // 设置/加密盘标签
     internal static MainWindow? Instance { get; private set; }
 
+    internal void AddAchievementToast(UIElement toast) => AchievementOverlay.Children.Insert(0, toast);
+
     public MainWindow()
     {
-        // UserControl 标签页通过它拿
         Instance = this;
         InitializeComponent();
-        // 代理属性要指
         ActiveHome = HomeView;
 
-        // M41
+        // 选中的标签块默认是实心色（TabViewItemHeaderBackgroundSelected），
+        // 窗口底走材质后它要么死色杵着、要么全透明跟标题栏糊成一片，
+        // 都分不出哪块是标签。改成半透明淡染。
+        // 必须挂在 TabView 上：App 级资源压不住控件自带的主题资源。
+        ApplyTabHeaderBrush();
+
         CleanupStaleTempPasses();
 
-        // 主题要
         // 表现
         RootGrid.RequestedTheme = App.Settings.Current.Theme switch
         {
@@ -165,31 +164,27 @@ public sealed partial class MainWindow : Window
             _ => ThemeService.IsSystemDark() ? ElementTheme.Dark : ElementTheme.Light
         };
 
-        // 先初始化语言
+        // 先初始化语言再翻译界面
         L10n.Init();
         ApplyLocalization();
 
         Title = $"FileEncryptorGUI {FileEncryptorLocator.GuiVersion}";
 
         ExtendsContentIntoTitleBar = true;
-        // 标题栏
-        // SetTitleBar 只指定「标签条右
-        // 精确拖拽区
-        // 默认整条标题栏
+        // 标题栏：SetTitleBar 只指定精确拖拽区，默认整条标题栏都可拖
         SetTitleBar(TitleBarDragRegion);
         var tb = AppWindow.TitleBar;
-        // 标题栏必须整体
-        // 顶部
+        // 标题栏必须整体透明，否则 SystemBackdrop 的 Acrylic 只在内容区生效，
+        // 顶部那一条会是一块死色
         tb.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
         tb.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         UpdateTitleBarButtonColors();
 
-        // 轮询锁定盘访问
+        // 轮询锁定盘访问事件（FE-Mounter 写 fe_locked_*.event → 拉起 GUI 前台弹单密码解锁框）
         _lockTimer = DispatcherQueue.CreateTimer();
         _lockTimer.Interval = TimeSpan.FromSeconds(2);
         _lockTimer.Tick += PollLockedAccess;
         _lockTimer.Start();
-        // 启动即处理一次
         PollLockedAccess(_lockTimer, null);
 
         // 16
@@ -197,26 +192,22 @@ public sealed partial class MainWindow : Window
         const int kWinH = kWinW * 9 / 16;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(kWinW, kWinH));
 
-        // 勾选框初值一律
-        // 对 Primitives.ToggleButto
-        // XamlParseException，Initi
+        // 勾选框初值一律在代码里设：XAML 里写 IsChecked="..." 会让 XamlCompiler 生成
+        // 对 Primitives.ToggleButton 的引用，那几个命名空间在编译期拿不到，
+        // 报 XamlParseException，InitializeComponent 直接炸
         InitHomeView(ActiveHome);
 
-        // 背景优先级
         RootGrid.Background = _backgroundBrush;
         ApplySavedBackground();
-        // 终端观察器
         CliProcessService.GlobalOutput += OnCliGlobalOutput;
         CliProcessService.GlobalFrame += OnCliGlobalFrame;
         CliProcessService.RunStarted += OnCliRunStarted;
         CliProcessService.RunEnded += OnCliRunEnded;
-        // 启动只登记主页
         _homeTabs.Add(HomeView);
-        // 标签条尺寸变
+        // 标签条尺寸变了要重排
         MainTabView.SizeChanged += OnTabViewSizeChanged;
 
         // 国庆配色
-        // 构造函数阶段
 
         try {
             var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
@@ -232,6 +223,7 @@ public sealed partial class MainWindow : Window
             {
                 BtnRun.IsEnabled = !ViewModel.IsRunning;
                 BtnCancel.IsEnabled = ViewModel.IsRunning;
+                UpdateProgressOverlay();
             }
             else if (e.PropertyName == nameof(ViewModel.ActionIndex))
             {
@@ -244,6 +236,11 @@ public sealed partial class MainWindow : Window
                 RbPubKey.IsChecked = ViewModel.ActionIndex == 6;
                 RbWrapKey.IsChecked = ViewModel.ActionIndex == 7;
                 RbUnwrapKey.IsChecked = ViewModel.ActionIndex == 8;
+            }
+            else if (e.PropertyName == nameof(ViewModel.ProgressDone)
+                  || e.PropertyName == nameof(ViewModel.ProgressTotal))
+            {
+                UpdateProgressOverlay();
             }
         };
 
@@ -258,7 +255,7 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        // 旧 CLI 不支持包装动
+        // 旧 CLI 不支持包装动作时禁用两个单选，并把停用原因写进提示
         ViewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != nameof(ViewModel.KeywrapAvailable)) return;
@@ -266,7 +263,7 @@ public sealed partial class MainWindow : Window
             RbUnwrapKey.IsEnabled = ViewModel.KeywrapAvailable;
             if (ViewModel.KeywrapAvailable)
             {
-                // 可用时保留说明
+                // 可用时保留说明性提示（随语言切换由 LocalizeTree 翻译）
                 ToolTipService.SetToolTip(RbWrapKey, L10n.T("将一份 32 字节数据密钥单独封装进 .fekw 文件，用密码或收件人公钥保护"));
                 ToolTipService.SetToolTip(RbUnwrapKey, L10n.T("将 .fekw 中的数据密钥还原为 32 字节文件"));
             }
@@ -284,6 +281,13 @@ public sealed partial class MainWindow : Window
             }
         };
 
+        ChkPack.IsEnabled = ViewModel.PackAvailable;
+        ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ViewModel.PackAvailable))
+                ChkPack.IsEnabled = ViewModel.PackAvailable;
+        };
+
         ViewModel.PasswordRequested += OnPasswordRequested;
         ViewModel.ConfirmPromptRequested += OnConfirmPromptRequested;
         ViewModel.TaskCompleted += OnTaskCompleted;
@@ -299,26 +303,38 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    // 进度浮层：批量任务时在窗口内弹出。单文件加密太快，不弹
+    private void UpdateProgressOverlay()
+    {
+        bool batch = ViewModel.ActionIndex is 2 or 3;
+        bool show = ViewModel.IsRunning && batch;
+        ProgressOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        int total = ViewModel.ProgressTotal;
+        int done = ViewModel.ProgressDone;
+        RunProgressBar.Value = total > 0 ? Math.Clamp(done * 100.0 / total, 0, 100) : 0;
+        RunProgressBar.IsIndeterminate = total <= 0;
+        RunProgressDetail.Text = L10n.F("已完成 {0} / {1}", done, total);
+    }
+
     // 多语言
 
     private void ApplyLocalization()
     {
         ApplyMenuLocalization();
-        // 中文时 T 原样返回
         LocalizeTree(RootGrid);
         ApplyRowOrientation();
         RefreshBirthdayText();
         ViewModel.RefreshRuntimeTexts();
     }
 
-    // 祝福语带 {0} 年龄占
-    // 在遍历
+    // 祝福语带 {0} 年龄占位，LocalizeTree 只能翻译出模板，
+    // 在遍历里把占位符换掉
     private void RefreshBirthdayText()
     {
         BirthdayText.Text = NationalDayTheme.BirthdayMessage();
     }
 
-    // 同一行控件
 // 竖排
     private void ApplyRowOrientation()
     {
@@ -344,7 +360,6 @@ public sealed partial class MainWindow : Window
         SyncLangRadioState();
     }
 
-    // 视觉树走不到折
     private static void LocalizeTree(Microsoft.UI.Xaml.DependencyObject root)
     {
         LocalizeElement(root);
@@ -391,7 +406,6 @@ public sealed partial class MainWindow : Window
                 case Microsoft.UI.Xaml.Controls.ContentControl cc when cc.Content is string s:
                     cc.Content = L10n.T(s);
                     break;
-                // 下拉项未展开
                 case Microsoft.UI.Xaml.Controls.ComboBox cb:
                     foreach (var item in cb.Items)
                     {
@@ -400,8 +414,7 @@ public sealed partial class MainWindow : Window
                     }
                     break;
         }
-        // 悬停提示是附加
-        // 不能放进上面 switch  ComboBox/
+        // 悬停提示是附加属性，所有 FrameworkElement 统一兜底翻译。
         // 会跳
         if (child is Microsoft.UI.Xaml.FrameworkElement fe)
         {
@@ -415,23 +428,71 @@ public sealed partial class MainWindow : Window
     internal void OnLangEn(object sender, RoutedEventArgs e) => ChangeLanguage(L10n.En);
     internal void OnLangRu(object sender, RoutedEventArgs e) => ChangeLanguage(L10n.Ru);
 
-    // 两个面板用 AcrylicBrush
-    // 面板
-    // 两个面板必须各
-    // 第二个面板拿
+    // 卡片材质
+    // 2.5.1 的 SystemBackdropElement 能把 Mica 放进卡片里，跟窗口底叠出层次
     private void ApplyPanelBackdrops()
     {
-        if (NationalDayTheme.IsActive())
+        BackdropService.ApplyCards(RootGrid);
+    }
+
+    // 选中标签块的底色。深浅跟着主题，换主题时要重刷
+    private void ApplyTabHeaderBrush()
+    {
+        MainTabView.Resources["TabViewItemHeaderBackgroundSelected"] =
+            BackdropService.SelectedTabBrush();
+    }
+
+    // 背景材质：Acrylic / Mica / Solid
+    internal void ApplyBackgroundMode(Services.BackgroundMode mode)
+    {
+        if (App.Settings.Current.BackgroundMode == mode) return;
+        App.Settings.Current.BackgroundMode = mode;
+        App.Settings.Save();
+        Services.RuntimeLog.Write("ui material", mode.ToString());
+        // 窗口底、根底色、卡片材质三层都跟着换
+        ApplyBackdrop();
+        ApplyRootBackground();
+        ApplyPanelBackdrops();
+        ApplyTabHeaderBrush();
+        SyncBgModeRadioState();
+    }
+
+    private void SyncBgModeRadioState()
+    {
+        PruneTabInstances();
+        var cur = App.Settings.Current.BackgroundMode;
+        foreach (var s in _settingsTabs) s.SyncBgMode(cur);
+    }
+
+    // 根节点底色
+    // 非 Flat 一律透明，把窗口底让给 DWM 材质，不然那层等于白设
+    private void ApplyRootBackground()
+    {
+        if (_backgroundBrush.ImageSource != null)
         {
-            LeftPanel.Background = NationalDayTheme.PanelBackdropBrush();
-            CenterPanel.Background = NationalDayTheme.PanelBackdropBrush();
+            RootGrid.Background = _backgroundBrush;
+            return;
         }
-        else
-        {
-            // 平时交给 Fluent 卡片样
-            LeftPanel.ClearValue(Microsoft.UI.Xaml.Controls.Border.BackgroundProperty);
-            CenterPanel.ClearValue(Microsoft.UI.Xaml.Controls.Border.BackgroundProperty);
-        }
+        RootGrid.Background = BackdropService.WindowTintBrush();
+    }
+
+    // 材质浓度：0 = 不加盖，材质原样；90 = 盖到九成
+    internal void ApplyMaterialTint(int level, bool persist = true)
+    {
+        BackdropService.Tint = level;
+        Services.RuntimeLog.Write("ui tint", level.ToString());
+        if (persist) App.Settings.Save();
+        ApplyRootBackground();
+        // 只刷色调层，不重建卡片材质。拖动时每格都重建 Mica 合成对象会明显卡顿
+        BackdropService.ApplyTints(RootGrid);
+        SyncBgTintRadioState();
+    }
+
+    private void SyncBgTintRadioState()
+    {
+        PruneTabInstances();
+        int level = BackdropService.Tint;
+        foreach (var s in _settingsTabs) s.SyncBgTint(level);
     }
 
     // 标题红条
@@ -447,6 +508,7 @@ public sealed partial class MainWindow : Window
     private void ChangeTheme(Services.AppTheme theme)
     {
         if (App.Settings.Current.Theme == theme) { SyncThemeMenuState(); return; }
+        Services.RuntimeLog.Write("ui theme", theme.ToString());
         App.Settings.Current.Theme = theme;
         App.Settings.Save();
         // 国庆配色
@@ -459,10 +521,11 @@ public sealed partial class MainWindow : Window
         }
         // 面板
         ApplyPanelBackdrops();
-        if (_backgroundBrush.ImageSource == null)
-            RootGrid.Background = NationalDayTheme.WindowBackdropBrush();
+        // 标签块淡染跟着主题走
+        ApplyTabHeaderBrush();
+        ApplyRootBackground();
         App.Theme.ApplyTheme(theme);
-        // 预览窗是独立 Window
+        // 预览窗是独立 Window，得单独跟着换（对话框都是新建时传 RequestedTheme，不受影响）
         _previewWindow?.ApplyTheme(CurrentTheme);
         SyncThemeMenuState();
         UpdateTitleBarButtonColors();
@@ -482,8 +545,6 @@ public sealed partial class MainWindow : Window
     }
 
     // 终端
-    // 终端不进「+」菜单
-    // 只在执行期间存
     private TabViewItem? _terminalTab;
 
     private void OpenTerminal()
@@ -513,7 +574,6 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarDragRegion();
     }
 
-    // 收起前留一拍
     private async void CloseTerminalSoon()
     {
         await Task.Delay(1200);
@@ -527,7 +587,7 @@ public sealed partial class MainWindow : Window
         OpenTerminal();
     });
 
-    // 最后一个 CLI 退完
+    // 最后一个 CLI 退出完
     private void OnCliRunEnded() => DispatcherQueue?.TryEnqueue(CloseTerminalSoon);
 
     private void OnCliGlobalOutput(string text)
@@ -539,7 +599,6 @@ public sealed partial class MainWindow : Window
     }
 
     // 批量进度帧
-    // 帧区整体替换 + 状态栏实时计数
     private void OnCliGlobalFrame(string[]? lines, bool final)
     {
         if (lines == null || lines.Length == 0) return;
@@ -556,7 +615,6 @@ public sealed partial class MainWindow : Window
     }
 
     // 设置
-    // 供设置标签页
     internal async Task<string?> PickBackgroundImageAsync()
     {
         var picker = new FileOpenPicker();
@@ -596,13 +654,9 @@ public sealed partial class MainWindow : Window
             catch { }
         }
         ApplyBackdrop();
-        if (_backgroundBrush.ImageSource == null && NationalDayTheme.IsActive())
-            RootGrid.Background = NationalDayTheme.WindowBackdropBrush();
-        else if (_backgroundBrush.ImageSource != null)
-            RootGrid.Background = _backgroundBrush;
+        ApplyRootBackground();
     }
 
-    // 加密盘管理
     private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // 全部标签
@@ -625,7 +679,7 @@ public sealed partial class MainWindow : Window
             ActiveHome = h;
         }
         // 淡入淡出
-        // 用户看到
+        // 用户看到的是原始路径，截断过的反而认不出来
         var outgoing = e.RemovedItems.Count > 0
             ? (e.RemovedItems[0] as TabViewItem)?.Content as FrameworkElement
             : null;
@@ -634,10 +688,22 @@ public sealed partial class MainWindow : Window
 
         if ((MainTabView.SelectedItem as TabViewItem)?.Content is VaultTabView)
             RefreshMountedVaults();
+        // 新开的标签页不在初始视觉树里，得等它加载完再铺材质
+        if ((MainTabView.SelectedItem as TabViewItem)?.Content is FrameworkElement tabContent)
+            tabContent.Loaded += OnTabContentLoaded;
     }
 
-    // 标签切换动画
-    // 下次切回来
+    // 标签页加载完，单独刷一次材质
+    private void OnTabContentLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe) return;
+        fe.Loaded -= OnTabContentLoaded;
+        BackdropService.ApplyCards(fe);
+        FontStack.ApplyToTree(fe);
+    }
+
+    // 标签切换动画。切走的那页淡出后把透明度归位，
+    // 下次切回来才重新从 0 淡入，不然叠在一起看着像没动画
     private static void FadeContent(FrameworkElement? el, double to)
     {
         if (el == null) return;
@@ -660,7 +726,7 @@ public sealed partial class MainWindow : Window
 
     private void OnRefreshMounted(object sender, RoutedEventArgs e) => RefreshMountedVaults();
 
-    // 加密盘能力
+    // 加密盘能力探测
     private async Task<bool> EnsureVaultAvailableAsync()
     {
         if (ViewModel.VaultAvailable) return true;
@@ -683,17 +749,16 @@ public sealed partial class MainWindow : Window
 
     private void RefreshMountedVaults()
     {
+        Services.RuntimeLog.Write("vault refresh");
         PruneTabInstances();
         foreach (var v in _vaultTabs) v.RefreshList();
     }
 
     // 标签页
 
-    // Explorer 式标题栏
-    // WinUI 开启
-    // 输入命中全
-    // 用 SetDragRectangles
-    // 其余区域
+    // Explorer 式标题栏。WinUI 开启 ExtendsContentIntoTitleBar 后，
+    // 标签条右侧空白才是输入命中区，得用 SetDragRectangles 精确指定，
+    // 否则那一片默认不接收拖拽，标题栏拖不动
     private void UpdateTitleBarDragRegion()
     {
         if (AppWindow == null) return;
@@ -716,7 +781,6 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.SetDragRectangles(new[] { new Windows.Graphics.RectInt32(x, y, w, h) });
     }
 
-    // 标签条宽度随标
     private void OnTabViewSizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarDragRegion();
 
     // 内置「+」
@@ -742,7 +806,6 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(NewTabMenuItem(L10n.T("设置"), "\uE713", OnNewSettingsTab));
         menu.Items.Add(NewTabMenuItem(L10n.T("加密盘管理"), "\uE8B7", OnNewVaultTab));
 
-        // 锚点优先用内置
         // 绝不能退到整
         FrameworkElement? anchor = FindAddTabButton();
         if (anchor == null && MainTabView.TabItems.Count > 0)
@@ -758,8 +821,7 @@ public sealed partial class MainWindow : Window
         return item;
     }
 
-    // 内置加号
-    // 取「标签条高度内
+    // 内置加号：取标签条高度内的那个按钮
     private Button? FindAddTabButton()
     {
         var buttons = new List<Button>();
@@ -836,7 +898,6 @@ public sealed partial class MainWindow : Window
     private void OnNewHomeTab()
     {
         var view = new HomeTabView();
-        // 先把代理指向新
         ActiveHome = view;
         InitHomeView(view);
         _homeTabs.Add(view);
@@ -855,7 +916,6 @@ public sealed partial class MainWindow : Window
         var item = NewTabItem(L10n.T("设置"), view);
         MainTabView.TabItems.Add(item);
         MainTabView.SelectedItem = item;
-        // 按需新开
         view.SyncTheme(App.Settings.Current.Theme);
         view.SyncLang(L10n.Current);
         LocalizeTree(view);
@@ -876,7 +936,6 @@ public sealed partial class MainWindow : Window
     }
 
     // 标签
-    // 不依赖 TabClosed 事件
     private void PruneTabInstances()
     {
         var alive = new HashSet<object>();
@@ -890,6 +949,7 @@ public sealed partial class MainWindow : Window
 
     private async void ChangeLanguage(string lang)
     {
+        Services.RuntimeLog.Write("ui lang", lang);
         if (lang == L10n.Current) { ApplyMenuLocalization(); return; }
         L10n.Set(lang);
         ApplyLocalization();
@@ -908,15 +968,16 @@ public sealed partial class MainWindow : Window
     private void OnFirstLoaded(object sender, RoutedEventArgs e)
     {
         RootGrid.Loaded -= OnFirstLoaded;
-        // 首帧布局完成
         UpdateTitleBarDragRegion();
+        // 树加载完了才能拿到卡片，材质这会儿才铺得上
+        ApplyPanelBackdrops();
+        FontStack.ApplyToTree(RootGrid);
         if (!ViewModel.DetectCli(out _))
             ShowCliNotFoundDialog();
         else
             ViewModel.RefreshCommandPreview();
-        // 能力探测是异步
-        // 除 PropertyChanged 订阅外，窗口
-        // 探测完成时刻
+        // 除 PropertyChanged 订阅外，窗口激活后再兜底刷几次可见性：
+        // 探测完成时刻可能早于/晚于 XAML 初始布局，只靠事件容易漏一次重算。
         _ = RefreshVisibilityAfterProbeAsync();
     }
 
@@ -935,9 +996,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // 动作 / 密钥管理
     // 三组单选
-    // 被点亮
     private const int GroupAction = 0;
     private const int GroupKeyMgmt = 1;
     private const int GroupWrap = 2;
@@ -1016,35 +1075,39 @@ public sealed partial class MainWindow : Window
         notif.Activate();
     }
 
-    // 任务汇总弹窗
     private void OnTaskSummary(TaskSummaryInfo summary)
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            // 成就触发 仅加解密成功任务
             if (summary.Success && summary.Done > 0)
             {
                 string? ev = summary.ActionIndex switch
                 {
-                    0 or 2 => "fileencryptor:encrypt",
-                    1 or 3 => "fileencryptor:decrypt",
+                    0 or 2 => AdvEvents.Encrypt,
+                    1 or 3 => AdvEvents.Decrypt,
                     _ => null
                 };
                 if (ev != null)
                     AchievementService.Instance.Observe(ev, summary.Done);
+                if (summary.Pqc && summary.ActionIndex is 0 or 2)
+                    AchievementService.Instance.Observe(AdvEvents.PqcEnabled);
+            }
+            else if (!summary.Success && summary.ActionIndex is 1 or 3)
+            {
+                AchievementService.Instance.Observe(AdvEvents.DecryptFailed,
+                    Math.Max(1, summary.Fail));
             }
             var dlg = new TaskSummaryDialog(summary.Title, summary.Duration, summary.AvgSpeed, summary.EncryptedSize, summary.Done, summary.Skip, summary.Fail)
             {
                 XamlRoot = Content.XamlRoot
             };
-            // 观测 ShowAsync 返回
+            // 观测 ShowAsync 的返回值
             _ = dlg.ShowAsync().AsTask().ContinueWith(static t => { _ = t.Exception; },
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
         });
     }
 
-
-    // CLI 未找到
+    // CLI 没找到就没什么好说的了，直接退回去
     private int _cliNotFoundRetries;
     private async void ShowCliNotFoundDialog()
     {
@@ -1087,7 +1150,7 @@ public sealed partial class MainWindow : Window
         };
         var downloading = DownloadCliFromGithub(statusText, progress);
         await dlg.ShowAsync();
-        // 关窗往往早于
+        // 关窗往往早于下载完成，这里只顺手补一次检测：
         if (ViewModel.DetectCli(out var path))
         {
             ViewModel.SetStatus("已检测到 CLI：{0}", path);
@@ -1096,7 +1159,6 @@ public sealed partial class MainWindow : Window
         _ = downloading;
     }
 
-    // 在tag 列表中定位精
     private static int IndexOfTag(System.Text.Json.JsonElement tags, string want)
     {
         var i = 0;
@@ -1109,8 +1171,6 @@ public sealed partial class MainWindow : Window
         return -1;
     }
 
-    // 从 GitHub 拉取配套 CLI 并落
-    // 精确 tag → 平台匹配 → 域
     private async System.Threading.Tasks.Task DownloadCliFromGithub(TextBlock statusText, ProgressBar progress)
     {
         string? tempPath = null;
@@ -1161,8 +1221,7 @@ public sealed partial class MainWindow : Window
             statusText.Text = L10n.F("下载中：{0}", fileName);
             progress.Visibility = Visibility.Visible;
             tempPath = Path.Combine(Path.GetTempPath(), $"fe_cli_{Guid.NewGuid():N}.tmp");
-            // 边下边写盘
-            // 顺带让进度条
+            // 顺带让进度条是真的而不是先跳到 60% 再一次性到 100%
             using (var resp = await http.GetAsync(downloadUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
@@ -1209,7 +1268,6 @@ public sealed partial class MainWindow : Window
             }
             catch (UnauthorizedAccessException)
             {
-                // 装在 Program Files 下时没管理
                 statusText.Text = L10n.F("安装失败：程序目录不可写，请以管理员身份运行，或手动将文件放置到：{0}", savePath);
                 return;
             }
@@ -1228,7 +1286,7 @@ public sealed partial class MainWindow : Window
     // 密码请求
     private async void OnPasswordRequested()
     {
-        var dlg = new PasswordDialog(ViewModel.PasswordNeedsConfirm)
+        var dlg = new PasswordDialog(ViewModel.PasswordNeedsConfirm, ViewModel.PasswordIsSetting)
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = CurrentTheme,
@@ -1276,7 +1334,15 @@ public sealed partial class MainWindow : Window
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
             picker.FileTypeFilter.Add("*");
             var folder = await picker.PickSingleFolderAsync();
-            if (folder != null) ViewModel.AddInputPaths(new[] { folder.Path });
+            if (folder != null)
+            {
+                ViewModel.AddInputPaths(new[] { folder.Path });
+            }
+            else
+            {
+                // null 一般是取消
+                ViewModel.SetStatus(L10n.T("未选择文件夹"));
+            }
         }
         catch (Exception ex)
         {
@@ -1317,7 +1383,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 预览是解密行
         if (ViewModel.ActionIndex is not (1 or 3))
         {
             await new ContentDialog
@@ -1331,7 +1396,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 与 Qt 侧同一判据
         var identity = ViewModel.Identity?.Trim();
         byte[] password = Array.Empty<byte>();
         if (string.IsNullOrEmpty(identity))
@@ -1370,14 +1434,22 @@ public sealed partial class MainWindow : Window
     internal void OnFileListDragOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        e.Handled = true;
     }
 
     internal async void OnFileListDrop(object sender, DragEventArgs e)
     {
-        if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+        try
         {
-            var items = await e.DataView.GetStorageItemsAsync();
-            ViewModel.AddInputPaths(items.Select(i => i.Path));
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                var items = await e.DataView.GetStorageItemsAsync();
+                ViewModel.AddInputPaths(items.Select(i => i.Path));
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus("[添加文件] {0}", ex.Message);
         }
     }
 
@@ -1386,7 +1458,7 @@ public sealed partial class MainWindow : Window
     {
         if (RbEncrypt.IsChecked != true && RbDecrypt.IsChecked != true
             && RbBatchEncrypt.IsChecked != true && RbBatchDecrypt.IsChecked != true) return;
-        // 互斥只取消另外
+        // 互斥只取消另外两组，本组的勾选状态由本次 Checked 决定，不受影响
         ExclusiveGroup(GroupAction);
         if (RbEncrypt.IsChecked == true) ViewModel.ActionIndex = 0;
         else if (RbDecrypt.IsChecked == true) ViewModel.ActionIndex = 1;
@@ -1437,18 +1509,22 @@ public sealed partial class MainWindow : Window
         finally { _optionSyncing = false; }
     }
 
-    // 文件列表勾选框
+    // 文件列表勾选框切换 → 刷新命令预览（仅勾选项进入命令）
     internal void OnItemCheckedChanged(object sender, RoutedEventArgs e)
     {
         if (sender is CheckBox cb && cb.DataContext is Models.SelectablePath sp)
             sp.IsSelected = cb.IsChecked == true;
     }
 
-    // 列表项加载
-    internal void OnItemLoaded(object sender, RoutedEventArgs e)
+    internal void OnFileListContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (sender is CheckBox cb && cb.DataContext is Models.SelectablePath sp)
+        // x:Bind 会闪，别重构
+        if (args.InRecycleQueue) return;
+        if (args.Item is Models.SelectablePath sp && args.ItemContainer.ContentTemplateRoot is CheckBox cb)
+        {
             cb.IsChecked = sp.IsSelected;
+            if (cb.Content is TextBlock tb) tb.Text = sp.Path;
+        }
     }
 
     internal void OnCompressLevelChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
@@ -1496,7 +1572,7 @@ public sealed partial class MainWindow : Window
         } catch (Exception ex) { ViewModel.SetStatus("[输出目录] 错误：{0}", ex.Message); }
     }
 
-    // 加密盘
+    // 加密盘能力
     internal void OnIntoVaultChanged(object sender, RoutedEventArgs e)
     {
         bool on = ChkIntoVault.IsChecked == true;
@@ -1518,10 +1594,7 @@ public sealed partial class MainWindow : Window
         } catch (Exception ex) { ViewModel.SetStatus("[加密盘] 错误：{0}", ex.Message); }
     }
 
-    // 加密盘库管理
-
     // 新建
-    // 这里不问密码
     internal async void OnVaultInit(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1537,7 +1610,6 @@ public sealed partial class MainWindow : Window
             L10n.T("加密盘已创建。此后向该盘存入文件时使用的密码即为该盘密码，请妥善保管。"));
     }
 
-    // 查看盘内文件
     internal async void OnVaultList(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1550,7 +1622,6 @@ public sealed partial class MainWindow : Window
             scrollable: true);
     }
 
-    // 修改盘密码
     internal async void OnVaultRekey(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1575,7 +1646,6 @@ public sealed partial class MainWindow : Window
             tmp);
     }
 
-    // 生成恢复码
     internal async void OnVaultRecoveryCreate(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1589,7 +1659,6 @@ public sealed partial class MainWindow : Window
             L10n.T("请将上方恢复码抄录至纸张并离线保存；持有该恢复码即可打开此加密盘。"));
     }
 
-    // 用恢复码找回密
     internal async void OnVaultRecoveryOpen(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1603,8 +1672,7 @@ public sealed partial class MainWindow : Window
             L10n.T("上方显示的是原密码。找回后请尽快修改密码并重新生成恢复码。"));
     }
 
-    // 选加密盘目录
-    // FolderPicker 不支持自定义起
+    // FolderPicker 不支持自定义起始目录
     private async Task<string?> PickVaultPathAsync(string title, bool requireVault)
     {
         var box = new TextBox
@@ -1659,7 +1727,6 @@ public sealed partial class MainWindow : Window
                 L10n.F("该文件夹尚未成为加密盘：{0}\n请先用「加密盘 → 新建加密盘」创建。", dir));
             return null;
         }
-        // 记住这块盘
         App.Settings.Current.LastVaultDir = dir;
         App.Settings.Save();
         return dir;
@@ -1678,7 +1745,7 @@ public sealed partial class MainWindow : Window
         return string.IsNullOrEmpty(dlg.Password) ? null : dlg.Password;
     }
 
-    // 单行文本输入弹
+    // 单行文本输入弹窗（恢复码）；取消返回 null
     private async Task<string?> PromptTextAsync(string title, string desc, string placeholder)
     {
         var box = new TextBox { PlaceholderText = placeholder, Width = 360 };
@@ -1700,13 +1767,11 @@ public sealed partial class MainWindow : Window
         return t.Length == 0 ? null : t;
     }
 
-    // 密码转 stdin 字节
     private static byte[] ToStdin(string pw) => Encoding.UTF8.GetBytes(pw);
 
-    // 跑一次 CLI 加密盘命
     private async Task RunVaultCliAsync(string title, List<string> args, byte[]? stdin,
                                         string? hint = null, string? deleteAfter = null,
-                                        bool scrollable = false)
+                                        bool scrollable = false, string? achEvent = null)
     {
         var cli = ViewModel.CliPath;
         if (string.IsNullOrEmpty(cli))
@@ -1729,12 +1794,13 @@ public sealed partial class MainWindow : Window
         var result = await tcs.Task;
 
         if (deleteAfter != null)
-            // M40
             _ = Task.Run(async () => { await Task.Delay(1500); DeleteTempPass(deleteAfter); });
 
         string detail = sb.ToString().Trim();
         if (result.ExitCode == 0)
         {
+            if (!string.IsNullOrEmpty(achEvent))
+                AchievementService.Instance.Observe(achEvent, 1);
             ViewModel.SetStatus("{0}：操作成功完成。", title);
             var body = detail;
             if (!string.IsNullOrEmpty(hint)) body = (body + "\n\n" + hint).Trim();
@@ -1743,16 +1809,16 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            ViewModel.SetStatus("{0}：操作失败（退出码 {1}）", title, result.ExitCode);
             var body = string.IsNullOrEmpty(detail)
-                ? L10n.F("命令执行失败（退出码 {0}）。", result.ExitCode)
+                ? ExitCodeText.Describe(result.ExitCode)
                 : L10n.F("命令失败（exit {0}）：\n{1}", result.ExitCode, detail);
+            ViewModel.SetStatus("{0}：{1}", title, ExitCodeText.Describe(result.ExitCode));
             if (scrollable) await new ScrollOutputDialog(title, body).ShowAsync();
             else await ShowMessageAsync(title, body);
         }
     }
 
-    // 加密盘控制端
+    // 加密盘控制端（挂载/锁定/解锁）
     internal async void OnVaultMount(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -1763,9 +1829,8 @@ public sealed partial class MainWindow : Window
                 L10n.T("未找到挂载组件 FE-Mounter。请重新安装并勾选「加密盘挂载」，或将 FE-Mounter 放在本程序同目录。"));
             return;
         }
-        // WinFSP 用户态 DLL 必须
-        // 但 WinFSP
-        // 此处两者任一存
+        // WinFSP 用户态 DLL 必须有，但 WinFSP 也可能装在系统里
+        // （Program Files (x86)\WinFsp\bin），两处都找一遍
         var wfsp = Path.Combine(Path.GetDirectoryName(mounter) ?? "", "winfsp-x64.dll");
         var wfspSys = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) ?? @"C:\Program Files (x86)",
@@ -1794,10 +1859,8 @@ public sealed partial class MainWindow : Window
         App.Settings.Current.LastMountPoint = point;
         App.Settings.Save();
 
-        // 登记到多库注册
         try { await RunMounterAsync(mounter, "vaults", "add", dir); } catch { }
 
-        // 挂载前格式化
         if (dlg.FormatVault)
         {
             if (string.IsNullOrEmpty(ViewModel.CliPath))
@@ -1832,13 +1895,12 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        // 记录挂载点进 vault.meta
+        // 让 CLI 把挂载点记进 vault.meta。起不来就吞了，不拦挂载
         var cli = ViewModel.CliPath;
         if (!string.IsNullOrEmpty(cli))
         {
             try
             {
-                // M38: 逐项传参
                 var psi = new ProcessStartInfo(cli)
                 {
                     UseShellExecute = false,
@@ -1869,13 +1931,12 @@ public sealed partial class MainWindow : Window
         args.Add(tmp);
 
         bool ok = LaunchMounterDetached(mounter, args);
-        // FE-Mounter 启动时即读取并
         _ = Task.Run(async () => { await Task.Delay(2000); DeleteTempPass(tmp); });
 
         if (ok)
         {
             RecordMount(dir, point);
-            AchievementService.Instance.Observe("fileencryptor:mount");
+            AchievementService.Instance.Observe(AdvEvents.Mount);
             await ShowMessageAsync(L10n.T("挂载为磁盘"),
                 L10n.F("正在挂载，盘符由后台进程持有。稍后可在「此电脑」中看到：{0}", point));
         }
@@ -1917,7 +1978,6 @@ public sealed partial class MainWindow : Window
         ForgetMount(dir);
     }
 
-    // 记录 / 清除已挂载
     private void RecordMount(string dir, string point)
     {
         try
@@ -2021,7 +2081,6 @@ public sealed partial class MainWindow : Window
         catch { return null; }
     }
 
-    // 通用保存对话框（FileSavePicker）
     private async Task<string?> PickSaveFileAsync(string title, string choiceLabel,
                                                   string ext, string suggestedName)
     {
@@ -2048,7 +2107,8 @@ public sealed partial class MainWindow : Window
         if (dest == null) return;
         await RunVaultCliAsync(L10n.T("快照备份加密盘"),
             new List<string> { "--vault-snapshot", dir, "--snapshot-to", dest }, null,
-            L10n.T("快照已生成，可用「校验快照」核对完整性。"));
+            L10n.T("快照已生成，可用「校验快照」核对完整性。"),
+            achEvent: AdvEvents.SnapshotCreated);
     }
 
     internal async void OnVaultCheckSnapshot(object sender, RoutedEventArgs e)
@@ -2091,7 +2151,8 @@ public sealed partial class MainWindow : Window
         await RunVaultCliAsync(L10n.T("分享库内文件"),
             new List<string> { "--vault-share", dir, "--share-file", vpath,
                                "--share-to", outPtd, "-r", pub, "--key-stdin" }, ToStdin(pw),
-            L10n.T("分享容器已生成，对方用其私钥即可解密，无需知道加密盘密码。"));
+            L10n.T("分享容器已生成，对方用其私钥即可解密，无需知道加密盘密码。"),
+            achEvent: AdvEvents.ShareCreated);
     }
 
     // 云端（WebDAV 只读）：列目录
@@ -2143,8 +2204,6 @@ public sealed partial class MainWindow : Window
         await UnlockVaultDir(dir);
     }
 
-    // 用单次输入
-    // P2-1
     internal async Task UnlockVaultDir(string dir)
     {
         var mounter = FileEncryptorLocator.LocateMounter();
@@ -2155,17 +2214,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 免密路径
-        // M42
-        // DPAPI 缺程序集时 JIT
-        // 此处兜底降级到
+        // 免密路径：取设备绑定的口令。DPAPI 缺程序集时 JIT 会抛，
+        // 外面兜住，退回让用户手输
         byte[]? boundPw = null;
         try { boundPw = DeviceKeyService.TryGetPasswordBytes(dir); }
         catch { boundPw = null; }
         if (boundPw is { Length: > 0 })
         {
             var tmpDk = WriteTempPass(boundPw);
-            // 字节已落临时文
             CryptographicOperations.ZeroMemory(boundPw);
             if (tmpDk != null)
             {
@@ -2196,9 +2252,6 @@ public sealed partial class MainWindow : Window
             new List<string> { "unlock", "--pass-file", tmp }, tmp, L10n.T("解锁"));
     }
 
-    // P1-1 设备加密管理页
-    // 数据源 FE-Mounter `vaults
-    // 后者只反映「本 GUI 挂
     internal async void OnVaultManager(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -2222,7 +2275,6 @@ public sealed partial class MainWindow : Window
         await dlg.ShowAsync();
     }
 
-    // P1-1
     private async Task MountVaultDir(string dir, string point)
     {
         var mounter = FileEncryptorLocator.LocateMounter();
@@ -2231,7 +2283,6 @@ public sealed partial class MainWindow : Window
             await ShowMessageAsync(L10n.T("挂载为磁盘"), L10n.T("未找到挂载组件 FE-Mounter。"));
             return;
         }
-        // 登记到多库注册
         await RunMounterAsync(mounter, "vaults", "add", dir);
 
         var pwd = new PasswordDialog(false)
@@ -2255,7 +2306,7 @@ public sealed partial class MainWindow : Window
         if (ok)
         {
             RecordMount(dir, point);
-            AchievementService.Instance.Observe("fileencryptor:mount");
+            AchievementService.Instance.Observe(AdvEvents.Mount);
             await ShowMessageAsync(L10n.T("挂载为磁盘"),
                 L10n.F("正在挂载，稍后可在「此电脑」中看到：{0}", point));
         }
@@ -2274,7 +2325,7 @@ public sealed partial class MainWindow : Window
         await tcs.Task;
     }
 
-    // 已挂载加密盘列
+    // 已挂载加密盘列表 / 锁定访问提示
     internal async void OnMountedVaults(object sender, RoutedEventArgs e)
     {
         if (!await EnsureVaultAvailableAsync()) return;
@@ -2293,18 +2344,15 @@ public sealed partial class MainWindow : Window
         await dlg.ShowAsync();
     }
 
-    // 写临时密码文件
     private string? WriteTempPass(string pw)
         => WriteTempPass(new UTF8Encoding(false).GetBytes(pw));
 
-    // M42
     private string? WriteTempPass(byte[] pwBytes)
     {
         try
         {
             var tmp = Path.Combine(Path.GetTempPath(),
                 $"fe_mountpw_{Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant()}.tmp");
-            // M39
             var sec = new FileSecurity();
             sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             var sid = WindowsIdentity.GetCurrent().User;
@@ -2313,14 +2361,12 @@ public sealed partial class MainWindow : Window
                 sid, FileSystemRights.FullControl, AccessControlType.Allow));
             using (var fs = new FileInfo(tmp).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, sec))
                 fs.Write(pwBytes, 0, pwBytes.Length);
-            // M41
             lock (_tempPassGate) _liveTempPasses.Add(tmp);
             return tmp;
         }
         catch { return null; }
     }
 
-    // M41
     private static readonly List<string> _liveTempPasses = new();
     private static readonly object _tempPassGate = new();
 
@@ -2336,7 +2382,6 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // M41
     private static void CleanupStaleTempPasses()
     {
         try
@@ -2347,7 +2392,6 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    // P2-3
     // 只 Delete
     private static void DeleteTempPass(string? path)
     {
@@ -2357,7 +2401,6 @@ public sealed partial class MainWindow : Window
             var n = new FileInfo(path).Length;
             if (n > 0)
             {
-                // WriteThrough 绕开操作系统缓
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Write,
                     FileShare.None, 4096, FileOptions.WriteThrough);
                 fs.Write(new byte[n]);
@@ -2382,7 +2425,6 @@ public sealed partial class MainWindow : Window
                 RedirectStandardError = false,
                 CreateNoWindow = true,
             };
-            // 告知 mounter 自身路径
             try { psi.EnvironmentVariables["FE_GUI_PATH"] = Process.GetCurrentProcess().MainModule!.FileName; }
             catch { }
             foreach (var a in args) psi.ArgumentList.Add(a);
@@ -2392,7 +2434,6 @@ public sealed partial class MainWindow : Window
         catch { return false; }
     }
 
-    // 轮询 FE-Mounter 写
     private async void PollLockedAccess(DispatcherQueueTimer sender, object? args)
     {
         if (_unlockPromptActive) return;   // 已有解锁框
@@ -2417,11 +2458,9 @@ public sealed partial class MainWindow : Window
                 try { File.Delete(f); } catch { }
                 // 内容校验
                 if (string.IsNullOrEmpty(vault) || string.IsNullOrEmpty(mount)) continue;
-                // 同 vault 短时间去重节
                 var now = DateTime.UtcNow;
                 lock (_unlockPromptTimes)
                 {
-                    // 顺手清理 5 分钟
                     List<string> stale = new();
                     foreach (var kv in _unlockPromptTimes)
                         if (now - kv.Value > TimeSpan.FromMinutes(5)) stale.Add(kv.Key);
@@ -2443,9 +2482,6 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    // 锁定访问后让解
-    // 最小化
-    // 「拉起 GUI 却没弹密码
     private void BringToForeground()
     {
         try
@@ -2459,7 +2495,6 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    // 查询该加密盘当
     private async Task<bool> IsVaultLockedAsync(string dir)
     {
         try
@@ -2483,7 +2518,6 @@ public sealed partial class MainWindow : Window
         catch { return true; }
     }
 
-    // 经 FE-Mounter ipc-call 执行
     private async Task RunVaultIpcAsync(string mounter, string dir, List<string> extraArgs, string? passFile, string title)
     {
         var cli = new CliProcessService();
@@ -2506,7 +2540,6 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(2000);
                 try
                 {
-                    // 删除前先清零文
                     var len = new FileInfo(passFile).Length;
                     if (len > 0) File.WriteAllBytes(passFile, new byte[len]);
                 }
@@ -2522,10 +2555,10 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            ViewModel.SetStatus("{0}：操作失败（退出码 {1}）", title, result.ExitCode);
+            ViewModel.SetStatus("{0}：{1}", title, ExitCodeText.Describe(result.ExitCode));
             await ShowMessageAsync(title,
                 string.IsNullOrEmpty(detail)
-                    ? L10n.F("命令执行失败（退出码 {0}）。", result.ExitCode)
+                    ? ExitCodeText.Describe(result.ExitCode)
                     : L10n.F("命令失败（exit {0}）：\n{1}", result.ExitCode, detail));
         }
     }
@@ -2595,7 +2628,6 @@ public sealed partial class MainWindow : Window
             picker.FileTypeFilter.Add(".pem");
             var file = await picker.PickSingleFileAsync();
             if (file == null) return;
-            // 密钥内容直接进
             WatermarkKeyEdit.Password = await FileIO.ReadTextAsync(file);
             ViewModel.SetStatus("[水印私钥] 已载入：{0}", file.Name);
         } catch (Exception ex) { ViewModel.SetStatus("[水印私钥] 错误：{0}", ex.Message); }
@@ -2610,54 +2642,47 @@ public sealed partial class MainWindow : Window
         bool isWrapKey = ViewModel.IsWrapKeyMode;
         bool wrapPubkey = isWrap && ViewModel.WrapUsesPublicKey;
 
-        // 非对称
+        // 非对称模式
         bool asymMode = ModeCombo.SelectedIndex == 4;
         bool isKeyGenOnly = ViewModel.ActionIndex == 4;   // x448 只对「生成密钥对」
 
-        // 加密模式整行只
         EncryptModeRow.Visibility = (isEncrypt && !isKeyGen) ? Visibility.Visible : Visibility.Collapsed;
-        // 文件算法只
         var fileCipherVisible = asymMode && isEncrypt && !isKeyGen;
         FileCipherCell.Visibility = fileCipherVisible ? Visibility.Visible : Visibility.Collapsed;
         FileCipherLabel.Visibility = fileCipherVisible ? Visibility.Visible : Visibility.Collapsed;
         ModeCombo.SetValue(Microsoft.UI.Xaml.Controls.Grid.ColumnSpanProperty, fileCipherVisible ? 1 : 2);
-        // 曲线开关
         ChkX448.Visibility = (asymMode || isKeyGenOnly) ? Visibility.Visible : Visibility.Collapsed;
 
-        // 加密专属选项
+        // 加密专属选项：密钥管理与密钥包装动作下一律不出现
         bool encOptionVisible = isEncrypt && !isKeyGen && !isWrap;
-        // 藏起来
+        // 藏起来的开关先取消勾选，免得 CLI 收到对当前动作无意义的开关
         if (!encOptionVisible)
         {
             if (ChkCompress.IsChecked == true) ChkCompress.IsChecked = false;
             if (ChkWatermark.IsChecked == true) ChkWatermark.IsChecked = false;
             if (ChkPack.IsChecked == true) ChkPack.IsChecked = false;
             if (ChkSplit.IsChecked == true) ChkSplit.IsChecked = false;
-            // PQC 只影响载荷封装
-            if (ChkPqc.IsChecked == true) ChkPqc.IsChecked = false;
+            // 藏着别清零 切回来要开
         }
         SourceCombo.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
         ChkPack.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
         ChkSplit.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
-        // 分卷大小行只
         SplitSizeRow.Visibility = (encOptionVisible && ChkSplit.IsChecked == true)
             ? Visibility.Visible : Visibility.Collapsed;
-        // 压缩整行
         CompressionRow.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
         ChkSha256.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
-        // 签名水印只服务
+        // 签名水印只服务于加密动作
         ChkWatermark.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
-        // 后量子开关同样
+        // 后量子开关同样只在加密动作出现，包装路线用不上
         ChkPqc.Visibility = encOptionVisible ? Visibility.Visible : Visibility.Collapsed;
-        // 批量过滤只在批量动作显示
         bool isBatchAction = ViewModel.ActionIndex == 2 || ViewModel.ActionIndex == 3;
         ChkSkipHidden.Visibility = isBatchAction ? Visibility.Visible : Visibility.Collapsed;
         ExcludeRow.Visibility = isBatchAction ? Visibility.Visible : Visibility.Collapsed;
-        // 公钥路线没有 KEK
+        // 公钥路线没有 KEK，不需要口令
         KeyfileEdit.Visibility = (!isAsym && !isKeyGen && !wrapPubkey) ? Visibility.Visible : Visibility.Collapsed;
         // 产物路径
         OutDirRow.Visibility = isWrap ? Visibility.Collapsed : Visibility.Visible;
-        // 加密盘
+        // 加密盘能力
         var vaultVisible = encOptionVisible && ViewModel.VaultAvailable;
         VaultRow.Visibility = vaultVisible ? Visibility.Visible : Visibility.Collapsed;
         if (!vaultVisible) ChkIntoVault.IsChecked = false;
@@ -2671,14 +2696,11 @@ public sealed partial class MainWindow : Window
         RecipientEdit.PlaceholderText = L10n.T(isWrapKey ? "公钥或公钥文件路径（--wrap-to）" : "公钥或公钥文件路径");
         IdentityLabel.Text = L10n.T(ViewModel.IsUnwrapMode ? "身份私钥：" : "身份文件：");
         ChkRestoreName.Visibility = ViewModel.ActionIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
-        // PQC 在密钥生成时仍
-        // 签名水印只
         UpdateWatermarkKeyRow();
         BtnRewrap.Visibility = isEncrypt ? Visibility.Visible : Visibility.Collapsed;
         UpdateWrapPanel();
 
-        // 切动作
-        // 表现是滚动条莫
+        // 切动作后重排一次, 否则滚动条位置会跳
         MainScroll.UpdateLayout();
     }
 
@@ -2698,7 +2720,6 @@ public sealed partial class MainWindow : Window
         WrapOutEdit.PlaceholderText = L10n.T(wrapKey
             ? "留空则用 <密钥文件>.fekw"
             : "留空则用 <包装文件>.dek");
-        // 解包时算法写
         WrapAlgLabel.Text = L10n.T(wrapKey ? "包装算法" : "解密方式");
         WrapIntroText.Text = L10n.T(wrapKey
             ? (pubkey
@@ -2709,12 +2730,10 @@ public sealed partial class MainWindow : Window
                 : "从 .fekw 中取回 32 字节数据密钥，需要包装时使用的密码。"));
     }
 
-    // 水印私钥行
     private void UpdateWatermarkKeyRow()
         => WatermarkKeyRow.Visibility =
             (ChkWatermark.IsChecked == true && ViewModel.IsEncryptMode) ? Visibility.Visible : Visibility.Collapsed;
 
-    // 运行
     internal async void OnRunClicked(object sender, RoutedEventArgs e)
     {
         if (ViewModel.CliPath == null)
@@ -2722,14 +2741,12 @@ public sealed partial class MainWindow : Window
             ShowCliNotFoundDialog();
             return;
         }
-        // 目录 + 删除类源处
-        // 确认通过后下发 --source
+        // 目录 + 删除类源文件处置
         if (ViewModel.IsEncryptMode && !ViewModel.Pack && ViewModel.SourceIndex != 0)
         {
             var dirs = ViewModel.InputPaths.Where(p => p.IsSelected && Directory.Exists(p.Path)).ToList();
             if (dirs.Count > 0)
             {
-                // ContentDialog 不在 XAML 视觉树里，L10n.T
                 string how = ViewModel.SourceIndex switch
                 {
                     2 => L10n.T("安全擦除（多次覆写）"),
@@ -2737,7 +2754,6 @@ public sealed partial class MainWindow : Window
                     _ => L10n.T("删除"),
                 };
                 var show = dirs.Take(5).Select(d => d.Path).ToList();
-                // 与 CLI 行
                 string msg = L10n.F("加密完成后，以下源目录中的文件将被{0}（目录本身保留），此操作不可撤销：\n\n{1}",
                                     how, string.Join("\n", show));
                 if (dirs.Count > show.Count)
@@ -2768,8 +2784,7 @@ public sealed partial class MainWindow : Window
                 VaultDirEdit.Focus(FocusState.Programmatic);
                 return;
             }
-            // 盘符根
-            // 仅「去掉尾部斜杠
+            // 盘符根：只去掉尾部斜杠
             string vdNoSlash = vd.TrimEnd('\\', '/');
             bool isDrive = vdNoSlash.Length >= 1 && char.IsLetter(vdNoSlash[0])
                 && (vdNoSlash.Length == 1 || (vdNoSlash.Length == 2 && vdNoSlash[1] == ':'));
@@ -2807,7 +2822,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        // 包装动作
+        // 包装动作复用收
         if (ViewModel.IsWrapMode)
         {
             if (!ViewModel.KeywrapAvailable)
@@ -2816,7 +2831,6 @@ public sealed partial class MainWindow : Window
                     L10n.T("配套的命令行程序没有密钥包装能力，无法包装或解包密钥。\n请更换带 OpenSSL 的 CLI。"));
                 return;
             }
-            // 包装输入是单
             var wrapIn = ViewModel.WrapInput ?? "";
             if (string.IsNullOrEmpty(wrapIn))
             {
@@ -2858,7 +2872,7 @@ public sealed partial class MainWindow : Window
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = CurrentTheme,
-            // 问题文本来自 CLI
+            // 问题文本来自 CLI（英文），标题与按钮走三语
             Title = L10n.T("需要确认"),
             Content = text,
             PrimaryButtonText = L10n.T("是"),
@@ -2908,7 +2922,6 @@ public sealed partial class MainWindow : Window
 
     private void OnExit(object sender, RoutedEventArgs e) => Close();
 
-    // 自动
     private string? LocateUpdater()
     {
         string dir = AppContext.BaseDirectory;
@@ -2994,9 +3007,8 @@ public sealed partial class MainWindow : Window
                 {
                     var url = root.GetProperty("download_url").GetString() ?? "";
                     var sha = root.TryGetProperty("sha256", out var s) ? s.GetString() ?? "" : "";
-                    var sig = root.TryGetProperty("sig_url", out var g) ? g.GetString() ?? "" : "";
                     long size = root.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long szv) ? szv : 0;
-                    await RunUpdaterUpdate(updater, url, sha, sig, size);
+                    await RunUpdaterUpdate(updater, url, sha, size);
                 }
             }
             else
@@ -3010,7 +3022,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async System.Threading.Tasks.Task RunUpdaterUpdate(string updater, string url, string sha, string sig, long size)
+    private async System.Threading.Tasks.Task RunUpdaterUpdate(string updater, string url, string sha, long size)
     {
         if (string.IsNullOrEmpty(url))
         {
@@ -3022,7 +3034,6 @@ public sealed partial class MainWindow : Window
         var args = new List<string> { "--update", "--url", url, "--install-dir", staging };
         if (!string.IsNullOrEmpty(sha)) args.AddRange(new[] { "--sha256", sha });
         if (size > 0) args.AddRange(new[] { "--size", size.ToString() });
-        if (!string.IsNullOrEmpty(sig)) args.AddRange(new[] { "--sig-url", sig });
 
         var statusText = new TextBlock { Text = L10n.T("准备下载…"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = ThemeService.BrushFor("AppTextSecondaryBrush", CurrentTheme) };
         var progress = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Margin = new Thickness(0, 4, 0, 0) };
@@ -3123,7 +3134,7 @@ public sealed partial class MainWindow : Window
             }
         }
         AddRow(0, L10n.T("代码开发"), L10n.T("瑶璎珞"), "https://space.bilibili.com/3546692557212318");
-        // 瑶璎珞额外加赞
+        // 瑶璎珞额外加赞助链接
         var sponsorLink = new HyperlinkButton { Content = L10n.T("赞助支持"), NavigateUri = new Uri("https://afdian.com/a/yaoyingluo"), Padding = new Thickness(0), Margin = new Thickness(16,0,0,0) };
         Grid.SetColumn(sponsorLink, 3); Grid.SetRow(sponsorLink, 0); grid.Children.Add(sponsorLink);
         AddRow(1, L10n.T("测试"), L10n.T("就不错了我"), "https://space.bilibili.com/1705671238");
@@ -3132,7 +3143,6 @@ public sealed partial class MainWindow : Window
 
         panel.Children.Add(new TextBlock { Text = L10n.T("\n本项目基于 libsodium 实现文件加密（XChaCha20-Poly1305 / AEGIS-256），采用 C++17 编写，跨平台运行于 Windows / Linux / macOS。"), TextWrapping = TextWrapping.Wrap, Foreground = ThemeService.BrushFor("AppTextSecondaryBrush", CurrentTheme), FontSize = 12 });
 
-        // 国庆节窗口内追
         if (NationalDayTheme.IsActive())
         {
             panel.Children.Add(new TextBlock
@@ -3164,7 +3174,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(new TextBlock { Text = L10n.T("• 限速：进程级令牌桶限速（YAML max_speed 配置）") });
         panel.Children.Add(new TextBlock { Text = L10n.T("• 配置化：日志/并发/路径策略等运维参数经 YAML 配置"), Margin = new Thickness(0,0,0,8) });
         panel.Children.Add(new TextBlock { Text = L10n.T("命令行用法"), FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0,8,0,4) });
-        panel.Children.Add(new TextBlock { Text = "FileEncryptor -e/-d <FileName> [-o <Path>] [-de] [-m xchacha20|aegis256|aes-gcm|sm4] [-y]\nFileEncryptor -be/-bd <Path> [-o <Path>] [-de] [-m xchacha20|aegis256|aes-gcm|sm4] [-y]", FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"), Margin = new Thickness(0,0,0,8) });
+        panel.Children.Add(new TextBlock { Text = "FileEncryptor -e/-d <FileName> [-o <Path>] [-de] [-m xchacha20|aegis256|aes-gcm|sm4] [-y]\nFileEncryptor -be/-bd <Path> [-o <Path>] [-de] [-m xchacha20|aegis256|aes-gcm|sm4] [-y]", FontFamily = FontStack.Mono, Margin = new Thickness(0,0,0,8) });
         panel.Children.Add(new TextBlock { Text = L10n.T("密钥来源优先级"), FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0,8,0,4) });
         panel.Children.Add(new TextBlock { Text = L10n.T("-k <keyfile>（密钥文件） > --key-stdin（stdin 管道） > ENCRYPTOR_KEY（环境变量） > 交互式输入；非对称模式用 X25519 身份私钥 > 交互式输入"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,8) });
         panel.Children.Add(new TextBlock { Text = L10n.T("许可证：AGPLv3（GNU Affero General Public License v3.0）"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,0) });
@@ -3198,10 +3208,17 @@ public sealed partial class MainWindow : Window
             RestoreTask(rec);
     }
 
+    internal async void OnOpenAchievements(object sender, RoutedEventArgs e)
+    {
+        var dlg = new AchievementDialog { XamlRoot = Content.XamlRoot };
+        await dlg.ShowAsync();
+    }
+
+    internal async void OnOpenTutorial(object sender, RoutedEventArgs e)
+        => await TutorialDialog.ShowAsync(Content.XamlRoot);
+
     private void RestoreTask(Models.TaskRecord rec)
     {
-        // M18
-        // 会拼出指向错误
         if (rec.PathsStripped)
         {
             ViewModel.SetStatus(L10n.T(
@@ -3232,7 +3249,6 @@ public sealed partial class MainWindow : Window
             "asymmetric" => 4,
             _ => ViewModel.ModeIndex
         };
-        // 非对称模式
         ModeCombo.SelectedIndex = ViewModel.ModeIndex;
         FileCipherCombo.SelectedIndex = rec.FileCipher switch
         {
@@ -3262,7 +3278,6 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrEmpty(rec.Recipient)) RecipientEdit.Text = rec.Recipient;
         if (!string.IsNullOrEmpty(rec.Identity)) IdentityEdit.Text = rec.Identity;
         ChkRestoreName.IsChecked = rec.RestoreName;
-        // 算法下拉先设
         if (!string.IsNullOrEmpty(rec.WrapAlg))
             WrapAlgCombo.SelectedIndex = rec.WrapAlg switch { "kwp" => 0, "aes-kw" => 1, "pubkey" => 2, _ => WrapAlgCombo.SelectedIndex };
         if (!string.IsNullOrEmpty(rec.WrapInput)) WrapFileEdit.Text = rec.WrapInput;
@@ -3272,11 +3287,11 @@ public sealed partial class MainWindow : Window
         ChkCompress.IsChecked = rec.Compress;
         CompressLevel.Value = rec.CompressionLevel;
         SourceCombo.SelectedIndex = rec.SourceIndex;
-        // 历史里只存占位
+        // 历史里只存占位符，私钥需重新输入
         var wmKey = rec.WatermarkKey ?? "";
         WatermarkKeyEdit.Password = wmKey.StartsWith("<") ? "" : wmKey;
         ViewModel.WatermarkKey = WatermarkKeyEdit.Password;
-        // 打包
+        // 打包为一个文件 / 入加密盘：控件可用时才回填，否则 UpdateVisibility 会把它清掉
         ChkPack.IsChecked = rec.Pack;
         ViewModel.Pack = rec.Pack;
         if (!string.IsNullOrEmpty(rec.IntoVault))
@@ -3310,65 +3325,50 @@ public sealed partial class MainWindow : Window
 
     // 窗口背景
     // 注意两处
-    // 只设托管属性 SystemBackdrop
-    // WinUI 的 setter 没递交到 DWM，窗口
-    // DWM 的 Mica tint 跟随**系统**深浅
-    // 深色系统 + 浅色应
+    // 1) 只设托管属性 SystemBackdrop 时DWM 侧读出来仍是 0(NONE)，
+    // 深色系统 + 浅色应用时，系统给的是暗 Mica，叠上浅色遮罩就成了一片黑，认不出来
     // 「黑白不一」
+    internal void BringToFront()
+    {
+        Activate();
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (IsIconic(hwnd)) ShowWindow(hwnd, 9);
+        SetForegroundWindow(hwnd);
+    }
+
     public void ApplyBackdrop()
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        var mode = App.Settings.Current.BackgroundMode;
-        // 应用实际生效
-        var dark = CurrentTheme != ElementTheme.Light;
+        // 材质选择统一走 BackdropService，别在这儿再抄一遍
+        BackdropService.ApplyWindow(this, _backgroundBrush.ImageSource != null);
+        Debug.WriteLine($"DwmSystemBackdrop readback={DwmBackdrop.Query(hwnd)}");
 
-        if (_backgroundBrush.ImageSource != null)
-        {
-            // 有背景图
-            SystemBackdrop = null;
-        }
-        else if (mode == BackgroundMode.Flat)
-        {
-            SystemBackdrop = null;
-        }
-        else
-        {
-            // MicaBackdrop.Kind 只读且跟随系统
-            // Light 强制 MicaKind.Base，这样浅色应
-            var mica = new MicaBackdrop();
-            if (!dark) mica.Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base;
-            SystemBackdrop = mica;
-            int hr = DwmBackdrop.SetMica(hwnd);
-            Debug.WriteLine($"DwmSetWindowAttribute(Mica) hr={hr} readback={DwmBackdrop.Query(hwnd)}");
-        }
-
-        // 背景
+        // 背景就绪后再上节日配色：面板的 Mica 依赖窗口底这层采样源已就绪
         ApplyNationalDayVisuals();
     }
 
-    // 国庆主题
+    // 国庆主题的界面配色：底色染色、面板 Mica、按钮、控件、祝福语
     private void ApplyNationalDayVisuals()
     {
-        // 窗口底
+        // 窗口底：非国庆也走同一套，按背景模式分派
         if (_backgroundBrush.ImageSource == null)
-            RootGrid.Background = NationalDayTheme.WindowBackdropBrush();
+            ApplyRootBackground();
         else
             _backgroundBrush.Opacity = 0.88;
 
         if (!NationalDayTheme.IsActive())
         {
-            // 非国庆
+            // 非国庆：面板跟着窗口走同样那层 Mica，保证整体一致
             ApplyPanelBackdrops();
             return;
         }
-        // 运行/取消
+        // 运行/取消按钮也走红系，否则绿色运行键是杂色
         NationalDayTheme.ApplyButtonColors(BtnRun, BtnCancel);
         ApplyTitleAccent();
-        // 浅色
+        // 浅色下按钮/输入框沿用系统浅灰会看不见，逐个下压配色
         NationalDayTheme.ApplyControlColors(RootGrid);
-        // 功能区 / 文件选择
+        // 功能区 / 文件选择区：换成自身的 Mica 底，与窗口底两层采样叠出层次
         ApplyPanelBackdrops();
-        // 祝福语常驻功能
         BirthdayBar.Visibility = Visibility.Visible;
         RefreshBirthdayText();
     }
@@ -3377,12 +3377,8 @@ public sealed partial class MainWindow : Window
     {
         var dlg = new ViewSettingsDialog(_backgroundBrush) { XamlRoot = Content.XamlRoot, RequestedTheme = CurrentTheme };
         await dlg.ShowAsync();
-        // 换过背景后要重
         ApplyBackdrop();
-        if (_backgroundBrush.ImageSource == null && NationalDayTheme.IsActive())
-            RootGrid.Background = NationalDayTheme.WindowBackdropBrush();
-        else if (_backgroundBrush.ImageSource != null)
-            RootGrid.Background = _backgroundBrush;
+        ApplyRootBackground();
     }
 
     private void ApplySavedBackground()
@@ -3402,13 +3398,11 @@ public sealed partial class MainWindow : Window
         catch {  }
     }
 
-    // 更新源白名单
     private static readonly string[] s_allowedHosts = {
         "github.com", "api.github.com",
         "objects.githubusercontent.com", "codeload.github.com"
     };
 
-    // 仅 GitHub 官方域名
     private static bool IsAllowedDownloadHost(string url)
     {
         try

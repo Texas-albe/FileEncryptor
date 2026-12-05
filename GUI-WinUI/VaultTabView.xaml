@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Microsoft.UI.Xaml.Controls">
 
-    <Grid ColumnDefinitions="*,Auto" Margin="16,12,16,12" RowDefinitions="Auto,*" RowSpacing="12">
+    <Grid ColumnDefinitions="*,Auto" Margin="8,8,8,8" RowDefinitions="Auto,*" RowSpacing="12">
         <!-- 能力状态提示：不可用时说明原因，而不是把按钮静默变哑 -->
         <controls:InfoBar Grid.Row="0" Grid.ColumnSpan="2" x:Name="VaultHintBar"
                           Severity="Warning" IsOpen="False" IsClosable="False" />
@@ -15,7 +15,8 @@
                            Margin="16,16,16,8" />
                 <controls:ListView Grid.Row="1" x:Name="MountedVaultsList"
                                    Background="Transparent" BorderThickness="0"
-                                   DoubleTapped="OnMountedVaultDoubleTapped">
+                                   DoubleTapped="OnMountedVaultDoubleTapped"
+                                   ContainerContentChanging="OnVaultContainerChanging">
                     <controls:ListView.ItemContainerStyle>
                         <Style TargetType="controls:ListViewItem">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -25,8 +26,8 @@
                     <controls:ListView.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Spacing="2">
-                                <TextBlock Text="{Binding VaultDir}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding MountPoint}" Style="{StaticResource AppCaptionTextStyle}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Style="{StaticResource AppCaptionTextStyle}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </DataTemplate>
                     </controls:ListView.ItemTemplate>
@@ -38,7 +39,8 @@
                          Width="220" Margin="12,0,0,0" Padding="12,12,12,8">
             <Grid RowDefinitions="Auto,*">
                 <TextBlock Grid.Row="0" Text="操作" Style="{StaticResource AppSectionHeaderTextStyle}" Margin="0,0,0,4" />
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto">
+                <!-- 右侧留白给竖滚动条 别压在按钮上 -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto" Padding="0,0,14,0">
                     <StackPanel Spacing="8">
                         <Button Content="刷新列表" Click="OnRefreshMounted" HorizontalAlignment="Stretch" />
                         <Button Content="加密盘管理..." Click="OnVaultManager" HorizontalAlignment="Stretch" />

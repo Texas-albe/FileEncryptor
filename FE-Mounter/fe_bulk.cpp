@@ -1,9 +1,3 @@
-// P1-2 多盘批量操作
-// 现状是「每盘一
-// 各发一次 IPC，聚合结
-// 供 CLI
-// 输出
-// Contains
 #include "fe_common.h"
 
 #include <cstdio>
@@ -18,9 +12,7 @@
 #include <windows.h>
 #endif
 
-// 挂载状态文件目
 // POSIX
-// Linux 下 mounter 经 FUSE3 挂载、不写
 static std::string mount_state_dir() {
 #if defined(_WIN32)
     const char* la = getenv("LOCALAPPDATA");
@@ -62,7 +54,6 @@ std::string read_actual_mount(const std::string& vault) {
     return mount;
 }
 
-// JSON 字符串转义
 std::string jesc(const std::string& s) {
     std::string o;
     o.reserve(s.size() + 8);
@@ -103,10 +94,7 @@ OneStatus parse_status(const std::string& resp) {
 
 } // namespace
 
-// 发现当前真实挂
-// mounter 挂载成功时写入
 // Windows
-// 返回
 std::vector<std::pair<std::string,std::string>> discover_mounted() {
     std::vector<std::pair<std::string,std::string>> out;
     std::string dir = mount_state_dir();
@@ -132,7 +120,6 @@ std::vector<std::pair<std::string,std::string>> discover_mounted() {
             else if (s.rfind("pid=", 0) == 0) pid = strtol(s.c_str() + 4, nullptr, 10);
         }
         fclose(f);
-        // 低危 C 组
         if (!vault.empty() && fe_pid_alive(pid)) out.push_back({vault, mount});
     }
     return out;

@@ -19,12 +19,10 @@ public static class MauiProgram
 				fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
 			});
 
-		// 画廊用原生 ImageView 宿主
 		builder.ConfigureMauiHandlers(handlers =>
 			handlers.AddHandler<NativeImageHost, NativeImageHostHandler>());
 
 #if ANDROID
-		// Entry 的底色和描边
 		EntryHandler.Mapper.AppendToMapping("FieldBorder", (handler, view) =>
 		{
 			handler.PlatformView.BackgroundTintList =

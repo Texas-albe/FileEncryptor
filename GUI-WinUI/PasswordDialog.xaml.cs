@@ -10,19 +10,21 @@ public sealed partial class PasswordDialog : ContentDialog
 {
     public string Password => PwdBox.Password;
 
-    // 是否二次确认。只
-    // 用 init 属性时构造里
-    // 解密只需输入一
+    // 用 init 属性时构造里读到的永远是默认值 true，确认框会被无条件加进面板。
+    // 解密只需输入一次：无确认框，也不做强度策略校验（既有密码可能不合现行策略）
     public bool NeedConfirm { get; }
+
+    private readonly bool _policyCheck;
 
     private PasswordBox PwdBox = null!;
     private PasswordBox? ConfirmBox;
     private TextBlock StrengthText = null!;
     private TextBlock MatchText = null!;
 
-    public PasswordDialog(bool needConfirm = true)
+    public PasswordDialog(bool needConfirm = true, bool policyCheck = false)
     {
         NeedConfirm = needConfirm;
+        _policyCheck = policyCheck;
 
         RequestedTheme = App.Settings.Current.Theme switch
         {
@@ -72,7 +74,7 @@ public sealed partial class PasswordDialog : ContentDialog
         }
         else
         {
-            PwdBox.PasswordChanged += (_, _) => IsPrimaryButtonEnabled = PwdBox.Password.Length > 0;
+            PwdBox.PasswordChanged += (_, _) => ValidateSingle();
         }
     }
 
@@ -105,8 +107,23 @@ public sealed partial class PasswordDialog : ContentDialog
         if (pwd.Length < 6) { MatchText.Text = ""; IsPrimaryButtonEnabled = false; return; }
         if (string.IsNullOrEmpty(confirm)) { MatchText.Text = ""; IsPrimaryButtonEnabled = false; return; }
         if (pwd != confirm) { MatchText.Text = L10n.T("两次输入的密码不一致"); IsPrimaryButtonEnabled = false; return; }
-        // 确认密码同走策
+        // 确认密码同走策略校验
         if (!PasswordStrengthService.MeetsPolicy(pwd, out var reason))
+        {
+            MatchText.Text = reason;
+            IsPrimaryButtonEnabled = false;
+            return;
+        }
+        MatchText.Text = "";
+        IsPrimaryButtonEnabled = true;
+    }
+
+    // 单次输入校验
+    private void ValidateSingle()
+    {
+        var pwd = PwdBox.Password;
+        if (pwd.Length == 0) { MatchText.Text = ""; IsPrimaryButtonEnabled = false; return; }
+        if (_policyCheck && !PasswordStrengthService.MeetsPolicy(pwd, out var reason))
         {
             MatchText.Text = reason;
             IsPrimaryButtonEnabled = false;

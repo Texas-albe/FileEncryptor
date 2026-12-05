@@ -12,7 +12,6 @@ public enum AccessEventKind
     Denied,
 }
 
-// 一条访问记录
 public readonly struct AccessEntry
 {
     public DateTime Time { get; }
@@ -22,8 +21,6 @@ public readonly struct AccessEntry
     { Time = time; Kind = kind; Tag = tag; }
 }
 
-// 内存环形访问日
-// 绝不含文件名、路
 public static class AccessLog
 {
     public const int Capacity = 200;
@@ -44,7 +41,6 @@ public static class AccessLog
         }
     }
 
-    // 返回
     public static AccessEntry[] Snapshot()
     {
         lock (Gate)
@@ -67,7 +63,6 @@ public static class AccessLog
         }
     }
 
-    // 不可逆短标记
     public static string Tag(string? who)
     {
         if (string.IsNullOrEmpty(who)) return "-";
@@ -87,7 +82,7 @@ public static class AccessLog
         _ => L10n.T("其他"),
     };
 
-    // 实时日志入口用
+    // 实时日志入口用的英文名
     public static string KindTextEn(AccessEventKind kind) => kind switch
     {
         AccessEventKind.PairOk => "PAIR-OK",

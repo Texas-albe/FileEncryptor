@@ -1,9 +1,7 @@
 // 画廊单图宿主
-// 根因
-// R28
-// 混用导致 overlay 位移只
-// pager 与 overlay 同帧
-// 注意
+// 根因：pager 与 overlay 同帧处理时混用坐标系，
+// 导致 overlay 位移只走一半。
+// 注意：下面这套坐标转换依赖同帧约定，改动时先看 OnZoomPan。
 using Android.Graphics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Handlers;
@@ -13,26 +11,24 @@ namespace FileEncryptorMobile.Platforms.Android;
 // 原生手势回调
 public interface IPagerTouchSink
 {
-    // 返回 false 表示不接管
+    // 返回 false 表示这一次不接管，交给别人处理
     bool OnPagerDown();
     void OnPagerMove(float dxPx);
     void OnPagerUp(float velPxPerSec, long dtMs, float downX, float upX);
     void OnPagerCancel();
-    // 纯点
+    // 只是点了一下，没滑动
     void OnPagerTap();
     // 缩放
     bool IsZoomed();
     void OnZoomBy(float factor, float focusX, float focusY);
-    // 返回水平方向未
+    // 返回水平方向没被吃掉的余量
     float OnZoomPan(float dxPx, float dyPx);
     void OnZoomEdgePage(int dir);
 }
 
 // 画廊触摸接管器
-// R29 定位
-// ClipBox/Viewport 层且无人消费即
-// 。此处返回 true 即接管
-// 并请求父容器禁
+// 定位：ClipBox/Viewport 层且无人消费时就不接管，返回 false
+// 此处返回 true 即接管，并请求父容器禁用
 public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views.View.IOnTouchListener
 {
     private readonly IPagerTouchSink _sink;
@@ -56,7 +52,7 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
     }
     private static float Cx(global::Android.Views.MotionEvent e) => (e.GetX(0) + e.GetX(1)) * 0.5f;
     private static float Cy(global::Android.Views.MotionEvent e) => (e.GetY(0) + e.GetY(1)) * 0.5f;
-    // 视图相对坐标转
+    // 视图相对坐标转屏幕坐标
     private static float Sx(global::Android.Views.MotionEvent e, float x) => x + e.RawX - e.GetX(0);
     private static float Sy(global::Android.Views.MotionEvent e, float y) => y + e.RawY - e.GetY(0);
 
@@ -75,7 +71,7 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
         switch (e.ActionMasked)
         {
             case global::Android.Views.MotionEventActions.Down:
-                // 系统边缘手势
+                // 系统边缘手势吃
                 _taken = _zooming = _zoomPan = _activated = _edgePaged = false;
                 _edgeBlocked = _seqDown = false;
                 _edgeDx = 0;
@@ -124,7 +120,7 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
 
             case global::Android.Views.MotionEventActions.Move:
                 if (!_seqDown || _edgeBlocked) return false;
-                // 起点
+                // 按下点落在边缘手势区就交给翻页
                 if (NativeImageHost.InEdgeGestureZone(_downX)) { ReleasePager(v); return false; }
                 if (_zooming && e.PointerCount >= 2)
                 {
@@ -134,7 +130,7 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
                         _sink.OnZoomBy(ratio, Sx(e, Cx(e)), Sy(e, Cy(e)));
                     _span = sp;
                     float cx = Cx(e), cy = Cy(e);
-                    // 捏合时中心自然
+                    // 比例接近 1 说明没真捏开，按中心位移当平移跟手
                     if (global::System.Math.Abs(ratio - 1f) < 0.008f)
                         _sink.OnZoomPan(cx - _cx, cy - _cy);
                     _cx = cx; _cy = cy;
@@ -146,7 +142,7 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
                     float ddx = float.IsNaN(_panX) ? 0f : px - _panX;
                     float ddy = float.IsNaN(_panY) ? 0f : py - _panY;
                     _panX = px; _panY = py;
-                    // 图片已到边界
+                    // 图片已到边界，剩下的位移量交给上层处理
                     float rest = _edgePaged ? 0f : _sink.OnZoomPan(ddx, ddy);
                     if (!_edgePaged && rest != 0f)
                     {
@@ -217,10 +213,10 @@ public sealed class PagerTouchListener : Java.Lang.Object, global::Android.Views
                 bool didActivate = _activated;
                 v?.Parent?.RequestDisallowInterceptTouchEvent(false);
                 _taken = _activated = false;
-                // 未激活说明这次
+                // 未激活说明这次没滑动
                 if (!didActivate)
                 {
-                    // 纯点
+                    // 位移很小、时间很短，当成点了一下
                     if (dtUp <= 300 &&
                         global::System.Math.Abs(e.RawX - _downX) < 24f &&
                         global::System.Math.Abs(e.RawY - _downY) < 24f)
@@ -272,7 +268,7 @@ public sealed class HostBox : global::Android.Widget.FrameLayout
     }
 }
 
-// 容器布局变化监
+// 容器布局一变就重排，别攒着
 public sealed class BoxListener : Java.Lang.Object, global::Android.Views.View.IOnLayoutChangeListener
 {
     private readonly NativeImageHost _h;
@@ -293,15 +289,15 @@ public sealed class NativeImageHost : View
     private global::Android.Widget.FrameLayout? _clip;
     private BoxListener? _listener;
     private Bitmap? _curBmp;
-    // 最近一次全局平
+    // 最近一次全局平移量
     internal float LastTx;
-    // 页面级飞入/飞出
+    // 页面级飞入/飞出的位移量
     internal float Nudge;
     // 关闭流程置位
     internal bool Disabled;
-    // 退出动画期间 pop 已
+    // 退出动画期间 pop 已经发生
     private bool _exiting;
-    // 入场动画期间相
+    // 入场动画期间相邻格先藏着
     private bool _entryHidden;
     // 缩放状态
     private float _zoom = 1f, _panX, _panY;
@@ -312,7 +308,7 @@ public sealed class NativeImageHost : View
     private global::Android.Widget.ImageView? _backdrop;
     private Bitmap? _backdropBmp;
     internal bool Zoomed => _zoom > 1.02f;
-    // 任一 overlay 窗口挂到
+    // 任一 overlay 窗口挂上去就通知一次
     internal static event Action? OverlayMounted;
 
     // overlay 状态日志
@@ -330,7 +326,7 @@ public sealed class NativeImageHost : View
         return "f" + (h & 0xFFFFFFFFUL).ToString("x8");
     }
 
-    // 系统返回手势区
+    // 系统返回手势区，两侧边缘都算
     internal static bool InEdgeGestureZone(float rawX, global::Android.Views.View? v = null)
     {
         try
@@ -358,7 +354,7 @@ public sealed class NativeImageHost : View
         catch { return false; }
     }
 
-    // 拖动激活门槛
+    // 拖动激活门槛，低于这个距离不算拖
     internal static float ActivatePx
     {
         get
@@ -422,7 +418,7 @@ public sealed class NativeImageHost : View
         catch { }
     }
 
-    // 入场期间相邻格
+    // 入场期间相邻格先藏起来
     private void ApplyEntryHidden()
     {
         var root = _overlay;
@@ -440,7 +436,7 @@ public sealed class NativeImageHost : View
         if (Disabled) return;
         var box = PlatformBox;
         if (box is null) return;
-        // 换图复用已上树
+        // 换图复用已上树的窗口
         // RemoveView+AddView 会重分配大窗口
         if (_overlay is not null && _iv is not null)
         {
@@ -472,7 +468,7 @@ public sealed class NativeImageHost : View
         _clip = clip;
         _iv = iv;
         _curBmp = bmp;
-        // 入场期间才上树
+        // 入场期间上完树先藏着，等动画完再显示
         if (_entryHidden) ApplyEntryHidden();
         // 新图复位缩放
         _zoom = 1f; _panX = _panY = 0f;
@@ -487,7 +483,7 @@ public sealed class NativeImageHost : View
         // 退出动画仍
         if (_exiting) return;
         // 换图不重建窗口
-        // RemoveView+AddView 会重分配大 surface，是「出
+        // RemoveView+AddView 会重分配大 surface，容易闪一下
         var old = _curBmp;
         _curBmp = null;
         try { _iv?.SetImageBitmap(null); } catch { }
@@ -589,8 +585,7 @@ public sealed class NativeImageHost : View
         box.GetLocationOnScreen(p);
         // 扣掉平移
         int mx = p[0] - (int)(LastTx + Nudge);
-        // 水平固定
-        // （蓝色 Shell 标题栏曾占
+        // 水平固定；蓝色 Shell 标题栏曾占掉高度，这里不再扣
         int screenH = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity?.Window?.DecorView?.Height ?? 0;
         if (screenH <= 0) screenH = root.Height;
         int vx = 0, vy = screenH >= box.Height ? (screenH - box.Height) / 2 : p[1];

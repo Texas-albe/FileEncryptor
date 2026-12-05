@@ -5,19 +5,15 @@ using System.Security.Cryptography;
 using System.Text;
 namespace FileEncryptorGUI.Services;
 
-// P2-1 设备绑定解锁
 // 思路
-// 当前用户/机器匹
-// 「便携解锁」备用
+// 「便携解锁」备用的唯一真相，换机器时凭记忆/恢复码解锁。
 // 安全边界
-// DPAPI 绑定当前用户
-// 明文库密码**不落
-// 「关闭本机免密」= 删
-// blob 用 Entropy 绑定 vault 路径哈希
+// - 明文库密码**不落盘**：仅以 DPAPI blob 形式存在（本机可解）。
+// - 「关闭本机免密」= 删除 blob，该盘回到「每次输库密码」。
+// - blob 用 Entropy 绑定 vault 路径哈希：拷到别的盘/别的库用不了。
 public static class DeviceKeyService
 {
     // DPAPI 附加熵
-    // 不用路径原文
     private static byte[] EntropyFor(string vaultDir)
     {
         var norm = (vaultDir ?? string.Empty).Replace('/', '\\').TrimEnd('\\').ToUpperInvariant();
@@ -39,11 +35,7 @@ public static class DeviceKeyService
         return Path.Combine(StoreDir, name + ".dpapi");
     }
 
-    // 生成并保存「本机
-    // 解锁时若该盘已
-    // 返回 false 表示 DPAPI 不可用
-    // P2-3
-    // 注意
+    // 返回 false 表示 DPAPI 不可用、密码为空或写盘失败（调用方应提示并降级到「每次输密码」）。
     // CLI 侧
     public static bool Enable(string vaultDir, string password)
     {
@@ -58,8 +50,6 @@ public static class DeviceKeyService
             var blob = ProtectedData.Protect(
                 pwBytes, entropy,
                 DataProtectionScope.CurrentUser);
-            // 原子写
-            // 该盘永远无法免
             var final = PathFor(vaultDir);
             var tmp = final + ".tmp";
             File.WriteAllBytes(tmp, blob);
@@ -94,18 +84,15 @@ public static class DeviceKeyService
         }
         catch
         {
-            // DPAPI 解密失败＝换了用
             return null;
         }
         finally
         {
-            // P2-3
             if (plain != null) CryptographicOperations.ZeroMemory(plain);
             if (entropy != null) CryptographicOperations.ZeroMemory(entropy);
         }
     }
 
-    // M42: byte[] API
     public static byte[]? TryGetPasswordBytes(string vaultDir)
     {
         byte[]? plain = null;
@@ -125,12 +112,10 @@ public static class DeviceKeyService
         }
         catch
         {
-            // DPAPI 解密失败＝换了用
             return null;
         }
         finally
         {
-            // P2-3
             if (plain != null) CryptographicOperations.ZeroMemory(plain);
             if (entropy != null) CryptographicOperations.ZeroMemory(entropy);
         }
@@ -142,7 +127,6 @@ public static class DeviceKeyService
         catch { return false; }
     }
 
-    // 忘记设备密钥
     public static void Forget(string vaultDir)
     {
         try
@@ -150,7 +134,6 @@ public static class DeviceKeyService
             var p = PathFor(vaultDir);
             if (File.Exists(p))
             {
-                // 先覆写
                 try
                 {
                     var n = new FileInfo(p).Length;

@@ -11,7 +11,7 @@ if(WIN32)
   endif()
 endif()
 
-project(FileEncryptorCLI VERSION 3.2.0 LANGUAGES CXX)
+project(FileEncryptorCLI VERSION 3.3.0 LANGUAGES CXX)
 
 # CLI 命令行加密工具（独立工程），静态链接零外部依赖，GUI 经 QProcess 调用。
 
@@ -270,7 +270,8 @@ if(NOT SODIUM_IS_STATIC)
   endif()
 endif()
 
-if(SODIUM_STATIC AND NOT SODIUM_IS_STATIC)
+# target 路径(vcpkg/Android IMPORTED)链接方式由目标自身决定 这里只管 find_library 的回退
+if(SODIUM_STATIC AND NOT SODIUM_IS_STATIC AND NOT SODIUM_TARGET)
   message(WARNING
     "未找到 libsodium 静态库，将回退为动态链接；最终可执行文件会依赖 libsodium DLL/SO。\n"
     "  如需完全自包含，请安装静态库：\n"
@@ -320,34 +321,41 @@ endif()
 
 # 源文件
 # CLI 独立项目：core/（加密核心）+ cli/（命令行入口），GUI 通过 QProcess 调用本程序。
+# core/ 按用途分了子目录，加新文件先找对地方，别一股脑扔根目录。
 set(SOURCES
-  core/FileEncryptor.cpp
-  core/cipher.cpp
-  core/ptd_format.cpp
-  core/kdf.cpp
-  core/source_handling.cpp
-  core/config.cpp
-  core/keylib.cpp
-  core/keyfile_crypt.cpp
-  core/progress_frame.cpp
-  core/asym_crypto.cpp
-  core/password_policy.cpp
-  core/machine_id.cpp
-  core/watermark.cpp
-  core/split_volumes.cpp
-  core/archive.cpp
-  core/keywrap.cpp
-  core/rate_limit.cpp
-  core/fileio_util.cpp
-  core/resume.cpp
-  core/output_lock.cpp
-  core/name_obfuscate.cpp
-  core/ptd_meta.cpp
-  core/batch.cpp
-  core/vault_index.cpp
-  core/vault_snapshot.cpp
-  core/vault_share.cpp
-  core/audit_chain.cpp
+  # 密码学
+  core/Crypto/cipher.cpp
+  core/Crypto/kdf.cpp
+  core/Crypto/asym_crypto.cpp
+  core/Crypto/keywrap.cpp
+  core/Crypto/keyfile_crypt.cpp
+  core/Crypto/keylib.cpp
+  core/Crypto/machine_id.cpp
+  # 容器格式
+  core/Format/ptd_format.cpp
+  core/Format/ptd_meta.cpp
+  core/Format/name_obfuscate.cpp
+  core/Format/watermark.cpp
+  # 文件读写
+  core/File/FileEncryptor.cpp
+  core/File/source_handling.cpp
+  core/File/output_lock.cpp
+  core/File/resume.cpp
+  core/File/split_volumes.cpp
+  core/File/archive.cpp
+  core/File/fileio_util.cpp
+  # 加密库
+  core/Vault/vault_index.cpp
+  core/Vault/vault_snapshot.cpp
+  core/Vault/vault_share.cpp
+  core/Vault/audit_chain.cpp
+  # 配置
+  core/Config/config.cpp
+  core/Config/password_policy.cpp
+  # 批量与终端
+  core/Utility/progress_frame.cpp
+  core/Utility/rate_limit.cpp
+  core/Utility/batch.cpp
   cli/main.cpp)
 
 # Windows 图标资源（嵌入 exe；Linux/macOS 无 .rc）
@@ -358,24 +366,52 @@ endif()
 
 add_executable(FileEncryptor ${SOURCES})
 
-# ---- SAF（存储抽象框架）源码：已并入 CLI/core/saf/，编入本目标 ----
-# SAF 原为独立工程，现完全融入 CLI（源码移入 core/saf/，随 CLI 一同维护）。
+# core/ 按关注点分了子目录，头文件还是平铺 include（#include "cipher.hpp"），
+# 所以每个子目录都得单独挂到 include 路径上。
+# 少挂一个的后果是编译期报「找不到 xxx.hpp」，不是链接期，排查起来费劲。
+set(FE_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/core")
+set(FE_CORE_INC_DIRS
+  ${FE_CORE_DIR}
+  ${FE_CORE_DIR}/Crypto
+  ${FE_CORE_DIR}/Format
+  ${FE_CORE_DIR}/File
+  ${FE_CORE_DIR}/Vault
+  ${FE_CORE_DIR}/Config
+  ${FE_CORE_DIR}/Api
+  ${FE_CORE_DIR}/Utility)
+target_include_directories(FileEncryptor PRIVATE ${FE_CORE_INC_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# ---- SAF（存储抽象框架）源码：已并入 CLI/core/Saf/，编入本目标 ----
+# SAF 原为独立工程，现完全融入 CLI（源码移入 core/Saf/，随 CLI 一同维护）。
 # 全 saf_* 前缀与 CLI 符号不冲突；SecureBuf(saf_secure.hpp) 与 SecureBuffer(secure_buffer.hpp) 异名共存。
 # SAF 无外部库依赖；vdisk ABI 复用 CLI/include/vdisk.h（唯一权威副本）。
-set(FE_SAF_DIR "${CMAKE_CURRENT_SOURCE_DIR}/core/saf")
+#
+# 子目录按「能不能写」分，不按功能分：
+#   Read_Only/  真只读，写操作一律 SAF_E_RO
+#   Read_Write/ 可写
+#   Dynamic/    能不能写问宿主或 provider
+#   Tools/      跨后端工具，不是后端
+# 这么分是因为写权限是后端最容易分叉的地方，按功能分的话每个后端都得自己判一次。
+set(FE_SAF_DIR "${CMAKE_CURRENT_SOURCE_DIR}/core/Saf")
 target_sources(FileEncryptor PRIVATE
     ${FE_SAF_DIR}/saf.cpp
-    ${FE_SAF_DIR}/saf_local_fs.cpp
-    ${FE_SAF_DIR}/saf_archive.cpp
-    ${FE_SAF_DIR}/saf_vault.cpp
-    ${FE_SAF_DIR}/saf_vdisk_host.cpp
-    ${FE_SAF_DIR}/saf_batch.cpp
-    ${FE_SAF_DIR}/saf_cloud.cpp
-    ${FE_SAF_DIR}/saf_webdav.cpp
-    ${FE_SAF_DIR}/saf_mount.cpp
-    ${FE_SAF_DIR}/saf_pipe.cpp
+    # Read_Only/ 真只读，写操作一律 SAF_E_RO
+    ${FE_SAF_DIR}/Read_Only/saf_webdav.cpp
+    ${FE_SAF_DIR}/Read_Only/saf_archive.cpp
+    # Read_Write/ 可写
+    ${FE_SAF_DIR}/Read_Write/saf_local_fs.cpp
+    # Dynamic/ 能不能写问宿主或 provider
+    ${FE_SAF_DIR}/Dynamic/saf_vault.cpp
+    ${FE_SAF_DIR}/Dynamic/saf_cloud.cpp
+    ${FE_SAF_DIR}/Dynamic/saf_mount.cpp
+    ${FE_SAF_DIR}/Dynamic/saf_vdisk_host.cpp
+    # Tools/ 跨后端工具，不是后端
+    ${FE_SAF_DIR}/Tools/saf_batch.cpp
+    ${FE_SAF_DIR}/Tools/saf_pipe.cpp
 )
-target_include_directories(FileEncryptor PRIVATE ${FE_SAF_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(FileEncryptor PRIVATE
+    ${FE_SAF_DIR} ${FE_SAF_DIR}/Read_Only ${FE_SAF_DIR}/Read_Write ${FE_SAF_DIR}/Dynamic ${FE_SAF_DIR}/Tools
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 if(MSVC)
     # CFG：阻断间接调用劫持与 ROP 链。编译与链接两侧都必须给，
@@ -460,8 +496,8 @@ endif()
 if(SODIUM_TARGET)
   target_link_libraries(FileEncryptor PRIVATE ${SODIUM_TARGET})
 else()
-  # core/ 加入 include 路径：cli/main.cpp 与 core/*.cpp 都 #include "FileEncryptor.hpp" 等头
-  target_include_directories(FileEncryptor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core ${CMAKE_CURRENT_SOURCE_DIR}/include ${SODIUM_INCLUDE_DIRS})
+  # core/ 及其子目录都在 include 路径上：cli/main.cpp 与 core/*.cpp 都 #include "FileEncryptor.hpp" 等头
+  target_include_directories(FileEncryptor PRIVATE ${FE_CORE_INC_DIRS} ${CMAKE_CURRENT_SOURCE_DIR}/include ${SODIUM_INCLUDE_DIRS})
   if(SODIUM_LINK_LIBRARY)
     target_link_libraries(FileEncryptor PRIVATE ${SODIUM_LINK_LIBRARY})
   else()
@@ -765,43 +801,80 @@ endif()
 # 依赖（libsodium/zstd/OpenSSL/yaml-cpp）直接复用已装配好的 FileEncryptor 目标：
 # 用 get_target_property 转移 include / 定义 / 编译选项 / 链接库，零重复维护、随 exe 同步。
 set(VDISK_CORE_SOURCES
-  core/FileEncryptor.cpp core/cipher.cpp core/ptd_format.cpp core/kdf.cpp
-  core/source_handling.cpp core/config.cpp core/keylib.cpp core/keyfile_crypt.cpp core/progress_frame.cpp
-  core/asym_crypto.cpp core/password_policy.cpp
-  core/machine_id.cpp core/watermark.cpp core/split_volumes.cpp core/archive.cpp
-  core/keywrap.cpp core/vault_index.cpp core/vdisk_abi.cpp core/rate_limit.cpp core/fileio_util.cpp core/resume.cpp core/output_lock.cpp core/name_obfuscate.cpp   core/ptd_meta.cpp core/batch.cpp)
+  core/File/FileEncryptor.cpp core/Crypto/cipher.cpp core/Format/ptd_format.cpp core/Crypto/kdf.cpp
+  core/File/source_handling.cpp core/Config/config.cpp core/Crypto/keylib.cpp core/Crypto/keyfile_crypt.cpp core/Utility/progress_frame.cpp
+  core/Crypto/asym_crypto.cpp core/Config/password_policy.cpp
+  core/Crypto/machine_id.cpp core/Format/watermark.cpp core/File/split_volumes.cpp core/File/archive.cpp
+  core/Crypto/keywrap.cpp core/Vault/vault_index.cpp core/Utility/rate_limit.cpp core/File/fileio_util.cpp core/File/resume.cpp core/File/output_lock.cpp core/Format/name_obfuscate.cpp   core/Format/ptd_meta.cpp core/Utility/batch.cpp)
 
-# fe_mobile：fd 版单文件加解密 ABI（移动端主入口；
-# Win32 兼容层使桌面 vdisk.dll 同样导出，便于本机跑 fd 路径测试）
-list(APPEND VDISK_CORE_SOURCES core/fe_mobile.cpp)
+# 对外 ABI 单独成库：C ABI 一旦发布就是契约，跟内部实现分开编译分开看。
+# vdisk_abi = 加密盘 ABI 的导出面（Windows=vdisk.dll / Linux=libvdisk.so）
+# fe_mobile = fd 版单文件加解密 ABI（移动端主入口；
+#             Win32 兼容层使桌面 vdisk.dll 同样导出，便于本机跑 fd 路径测试）
+#
+# vdisk_abi.cpp 单文件两千多行，拆成三块：
+#   vdisk_abi.cpp       导出面 + 主流程
+#   vdisk_index.cpp     索引派生缓存与刷新
+#   vdisk_ptd_hold.cpp  挂载期间占住 .ptd
+# 三块共用 core/Api/vdisk_internal.hpp 里的 VDiskHandle 结构。
+# 拆之前先量过导出表，拆完 A/B 对照，符号数一个没少。
+#
+# 用 OBJECT 库而不是 STATIC：静态库里没人引用的 .obj 链接器会直接丢掉，
+# 那几个导出函数就跟着没了，DLL 会变成一个没有导出表的空壳。
+add_library(fe_api OBJECT
+  core/Api/vdisk_abi.cpp
+  core/Api/vdisk_index.cpp
+  core/Api/vdisk_ptd_hold.cpp
+  core/Api/fe_mobile.cpp)
+target_compile_definitions(fe_api PRIVATE VDISK_BUILD)   # 打开 vdisk.h 的 dllexport/visibility
 
 # Android：没找到可用的 OpenSSL 前缀时换降级实现（找到即用真实实现，与 WITH_OPENSSL 开关解耦）
 if(ANDROID AND NOT FE_OPENSSL_FOUND)
   list(TRANSFORM VDISK_CORE_SOURCES
-       REPLACE "core/watermark\\.cpp" "core/watermark_android.cpp")
+       REPLACE "core/Format/watermark\\.cpp" "core/Format/watermark_android.cpp")
   list(TRANSFORM VDISK_CORE_SOURCES
-       REPLACE "core/asym_crypto\\.cpp" "core/asym_crypto_android.cpp")
+       REPLACE "core/Crypto/asym_crypto\\.cpp" "core/Crypto/asym_crypto_android.cpp")
 endif()
 
 add_library(vdisk SHARED ${VDISK_CORE_SOURCES})
 add_library(FileEncryptor::vdisk ALIAS vdisk)
+target_sources(vdisk PRIVATE $<TARGET_OBJECTS:fe_api>)
 
 get_target_property(_fe_incs  FileEncryptor INCLUDE_DIRECTORIES)
 get_target_property(_fe_defs  FileEncryptor COMPILE_DEFINITIONS)
 get_target_property(_fe_opts  FileEncryptor COMPILE_OPTIONS)
 get_target_property(_fe_links FileEncryptor LINK_LIBRARIES)
-if(_fe_incs)
-  target_include_directories(vdisk PRIVATE ${_fe_incs})
-endif()
-if(_fe_defs)
-  target_compile_definitions(vdisk PRIVATE ${_fe_defs})
-endif()
-if(_fe_opts)
-  target_compile_options(vdisk PRIVATE ${_fe_opts})
-endif()
+foreach(_t fe_api vdisk)
+  if(_fe_incs)
+    target_include_directories(${_t} PRIVATE ${_fe_incs})
+  endif()
+  if(_fe_defs)
+    target_compile_definitions(${_t} PRIVATE ${_fe_defs})
+  endif()
+  if(_fe_opts)
+    target_compile_options(${_t} PRIVATE ${_fe_opts})
+  endif()
+endforeach()
 if(_fe_links)
   target_link_libraries(vdisk PRIVATE ${_fe_links})
 endif()
+# fe_api 是 OBJECT 库，不参与链接，但编译时照样得能找到 libsodium 的头。
+# sodium 的头是跟着 link 的 INTERFACE_INCLUDE_DIRECTORIES 走的：
+# vdisk 链接了所以有，fe_api 没链接就没有 —— Android 交叉编译时
+# 直接报 'sodium.h' file not found。
+# 这里只取头文件路径属性，不真链接（链 FileEncryptor::vdisk 会绕成环）。
+foreach(_l IN LISTS _fe_links)
+  if(_l STREQUAL "FileEncryptor::vdisk" OR _l STREQUAL "vdisk")
+    continue()
+  endif()
+  if(NOT TARGET ${_l})
+    continue()
+  endif()
+  get_target_property(_li ${_l} INTERFACE_INCLUDE_DIRECTORIES)
+  if(_li)
+    target_include_directories(fe_api PRIVATE ${_li})
+  endif()
+endforeach()
 # vdisk 是共享库：Linux 发行版/源码装的 libz.a / libcrypto.a / libsodium.a 常为非 PIC（无 -fPIC 编译），
 # 直接链进 .so 会报 "relocation R_X86_64_PC32 ... can not be used when making a
 # shared object"。可执行文件不受此限，故只需给共享库换成动态版。
@@ -836,9 +909,11 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   set_property(TARGET vdisk PROPERTY LINK_LIBRARIES ${_fe_links})
 endif()
 # 同步 MSVC 运行时库属性（静态 libsodium 需 /MT，否则 vdisk 自身对象默认 /MD 与之冲突 LNK2038）
+# fe_api 也要跟着换：它的 obj 直接进 vdisk.dll，运行时库不一致一样炸
 get_target_property(_fe_msvc_rt FileEncryptor MSVC_RUNTIME_LIBRARY)
 if(MSVC AND _fe_msvc_rt)
   set_target_properties(vdisk PROPERTIES MSVC_RUNTIME_LIBRARY "${_fe_msvc_rt}")
+  set_target_properties(fe_api PROPERTIES MSVC_RUNTIME_LIBRARY "${_fe_msvc_rt}")
 endif()
 target_compile_definitions(vdisk PRIVATE VDISK_BUILD)   # 打开 vdisk.h 的 dllexport/visibility
 
@@ -1187,9 +1262,9 @@ if(FE_BUILD_FUZZ)
   add_executable(FileEncryptorFuzz
     fuzz/fuzz_ptd_header.cpp
     fuzz/fuzz_paths.cpp
-    core/ptd_format.cpp)
+    core/Format/ptd_format.cpp)
   target_include_directories(FileEncryptorFuzz PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/core ${SODIUM_INCLUDE_DIRS})
+    ${FE_CORE_INC_DIRS} ${SODIUM_INCLUDE_DIRS})
   if(SODIUM_LINK_LIBRARY)
     target_link_libraries(FileEncryptorFuzz PRIVATE ${SODIUM_LINK_LIBRARY})
   else()

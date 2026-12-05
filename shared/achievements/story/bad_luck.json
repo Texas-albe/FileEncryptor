@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "bad_luck",
+    "title": {
+      "text": "手滑了",
+      "text_en": "Oops",
+      "text_ru": "Ой"
+    },
+    "description": {
+      "text": "解密失败一次，谁没输错过口令",
+      "text_en": "Fail to decrypt once; wrong password happens",
+      "text_ru": "Один неудачный вход: пароль мог и не подойти"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:decrypt_failed"
+    }
+  }
+}

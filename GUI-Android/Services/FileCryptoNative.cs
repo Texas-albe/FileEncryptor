@@ -75,7 +75,7 @@ internal static partial class FileCryptoNative
     internal static unsafe partial int fe_m_hash_fd(
         int fd, ulong size, byte* out32);
 
-    // R58
+    // 读取文件头信息，返回 JSON
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static unsafe partial int fe_m_info(string ptdPath, byte* outJson, UIntPtr cap);
 
@@ -131,7 +131,6 @@ internal static partial class FileCryptoNative
         byte* vault_salt, UIntPtr salt_len,
         byte* out_pass, UIntPtr cap, out UIntPtr out_pass_len);
 
-    // 水印签名加密
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static unsafe partial int fe_m_encrypt_fd_wm(
         int in_fd, ulong in_size, int out_fd,
@@ -146,7 +145,6 @@ internal static partial class FileCryptoNative
         string ptdPath, string? pubPem, int pqc,
         byte* outJson, UIntPtr cap);
 
-    // 生成水印签名密钥
     [LibraryImport(Lib)]
     internal static unsafe partial int fe_m_wm_generate_keypair(
         int pqc,

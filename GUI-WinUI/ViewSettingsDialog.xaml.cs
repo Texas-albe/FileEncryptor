@@ -16,7 +16,6 @@ public sealed partial class ViewSettingsDialog : ContentDialog
 
     public ViewSettingsDialog(ImageBrush? backgroundBrush = null)
     {
-        // 跟随主程序主题
         RequestedTheme = App.Settings.Current.Theme switch
         {
             Services.AppTheme.Light => ElementTheme.Light,
@@ -90,7 +89,7 @@ public sealed partial class ViewSettingsDialog : ContentDialog
         try
         {
             var uri = new Uri(path);
-            // 仅允许本
+            // 仅允许本地文件，拒绝 http/https 等远程 scheme 触发额外出网请求
             if (!uri.IsFile) return;
             var bitmap = new BitmapImage();
             bitmap.UriSource = uri;

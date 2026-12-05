@@ -12,10 +12,10 @@
 #include "vault_snapshot.hpp"
 #include "vault_share.hpp"
 #include "progress_frame.hpp"
-#include "../core/saf/saf_batch.hpp"
-#include "../core/saf/saf_webdav.hpp"
+#include "../core/Saf/Tools/saf_batch.hpp"
+#include "../core/Saf/Read_Only/saf_webdav.hpp"
 #include "audit_chain.hpp"
-#include "util/hex.hpp"
+#include "Utility/hex.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -70,7 +70,6 @@
 
 #ifdef _WIN32
 // 交互控制台
-// 会读控制台输入
 static std::vector<char> get_password_win() {
     bool is_console=false;
     HANDLE hIn=GetStdHandle(STD_INPUT_HANDLE);
@@ -117,19 +116,12 @@ static std::vector<char> get_password_win() {
 }
 #endif
 
-// 确认询问
-// 交互终端
-// 宿主
-// 宿主弹窗
-// stdin 已被密码通道占
-// WinUI 的「系统控制台」模
-// 宿主根本看不到
+// 确认询问。交互终端走宿主弹窗，宿主根本看不到提示，也没法把应答送回去。
 static bool host_confirm_enabled() {
     const char* v=std::getenv("FILEENCRYPTOR_CONFIRM_FILE");
     return v&&v[0];
 }
 
-// 把问题写进握手
 static bool host_confirm(const std::string& question) {
     const char* path=std::getenv("FILEENCRYPTOR_CONFIRM_FILE");
     if(!path||!path[0]) return false;
@@ -147,10 +139,9 @@ static bool host_confirm(const std::string& question) {
             return false;
         }
     }
-    // 上限 10 分钟
-    // 答案只认严格
-    // 若按首字符判断
-    // 结果是立刻返回 false
+    // 握手文件等应答，上限 10 分钟。
+    // 若按首字符判断，「Source directories...」会被当成回答（既不是 y 也不是 n，
+    // 结果是立刻返回 false，用户还没来得及答就被判为拒绝）。
     for(int i=0; i<6000; ++i) {
         std::ifstream in;
         std::string line;
@@ -180,7 +171,6 @@ static bool host_confirm(const std::string& question) {
 }
 
 static bool confirm_yes_no(const std::string& subject, const char* prompt_suffix) {
-    // subject 可能是多行
     if(host_confirm_enabled()) return host_confirm(subject+"\n"+prompt_suffix);
     std::string suf=prompt_suffix;
     while(!suf.empty()&&(suf.back()==' ')) suf.pop_back();
@@ -190,8 +180,7 @@ static bool confirm_yes_no(const std::string& subject, const char* prompt_suffix
     return ch=='y'||ch=='Y';
 }
 
-// 目录输入 + 删除类
-// GUI 侧先弹窗并用 --source-delete
+// GUI 侧先弹窗并用 --source-delete-ok 免掉这里的询问；--pack 不删目录，故不适用。
 static bool confirm_source_dir_removal(const std::vector<std::string>& input_paths,
                                        int source_action) {
     std::vector<std::string> dirs;
@@ -200,9 +189,8 @@ static bool confirm_source_dir_removal(const std::vector<std::string>& input_pat
     const char* how = source_action==2 ? "securely erased"
                     : source_action==3 ? "moved to the Recycle Bin"
                     : "deleted";
-    // 措辞
-    // 空目录壳保留
-    // .ptd
+    // 措辞：空目录壳保留。不写 "directories will be deleted"，否则默认输出到源目录时
+    // .ptd 文件也一起被删了
     std::string msg = "Files inside these directories will be ";
     msg += how;
     msg += " once encryption finishes (the directories themselves are kept; this cannot be undone):";
@@ -220,12 +208,10 @@ static bool confirm_source_dir_removal(const std::vector<std::string>& input_pat
 static std::vector<char> get_password_posix() {
     std::vector<char> pwd;
     struct termios oldt,newt;
-    // 仅当 stdin 是 TTY 时才关闭
     // 若仍调用 tcsetattr
     bool term_ok=(tcgetattr(STDIN_FILENO,&oldt)==0);
 #ifdef __ANDROID__
-    // Android 没有交互终端
-    // 与其让空密码继
+    // Android 没有交互终端：stdin 多为 /dev/null，读回来只会是空密码。
     if(!term_ok) {
         std::cerr<<"Error: no interactive terminal on Android; "
                    "supply the passphrase with -k <keyfile> or --key-stdin.\n";
@@ -266,12 +252,16 @@ static bool file_exists_path(const std::string& p) {
 }
 
 
-// 机器可读契约
-// 退出码
+// 退出码语义
+// 0 成功 / 2 用法错 / 3 口令密钥不对 / 4 读写失败 / 5 部分成功 / 6 用户中止 / 1 其它
 enum FeExit : int {
-    FE_EXIT_OK = 0, FE_EXIT_USAGE = 2, FE_EXIT_AUTH = 3,
+    FE_EXIT_OK = 0, FE_EXIT_FAIL = 1, FE_EXIT_USAGE = 2, FE_EXIT_AUTH = 3,
     FE_EXIT_IO = 4, FE_EXIT_PARTIAL = 5, FE_EXIT_CANCEL = 6
 };
+
+// 失败原因，供最后统一决定退出码
+// 各个分支直接 return 就地定码，只有「跑完才知道成没成」的场景才写这里
+static int g_fail_exit = FE_EXIT_FAIL;
 
 struct FeContract {
     bool json = false;
@@ -434,7 +424,7 @@ static void print_usage() {
         <<"  --audit-verify-anchor <f> Also compare head with anchor during verify\n"
         <<"  --audit-keep-path  Store encrypted path in audit log (default: hash only)\n"
         <<"  --audit-decrypt    Restore paths from audit log during verify\n"
-        <<"  Exit codes: 0 ok | 2 usage | 3 auth | 4 I/O | 5 partial | 6 cancelled\n\n"
+        <<"  Exit codes: 0 ok | 1 generic fail | 2 usage | 3 auth | 4 I/O | 5 partial | 6 cancelled\n\n"
         <<"Options:\n"
         <<"  -o <dir>          Output directory (optional, default: source file's directory)\n"
         <<"  -de               Delete source after success: plaintext (encrypt) / .ptd (decrypt)\n"
@@ -529,8 +519,7 @@ static void print_usage() {
 }
 
 #ifdef _WIN32
-// 将 Windows 命令行
-// 使用标准 main 入口
+// 使用标准 main 入口（而非 MSVC 专属的 wmain），以便 MinGW / Clang 等编译器也能构建。
 static std::vector<std::string> get_utf8_argv() {
     std::vector<std::string> argv_utf8;
     int argc_w=0;
@@ -549,8 +538,6 @@ static std::vector<std::string> get_utf8_argv() {
 }
 #endif
 
-// r 收件人公钥
-// 每行一个公钥
 static bool collect_recipients(const std::string& spec,
                                std::vector<std::string>& out,
                                std::string& err) {
@@ -566,7 +553,6 @@ static bool collect_recipients(const std::string& spec,
     auto is_pubkey=[&trim](const std::string& s)->bool{
         if(s.rfind("publickey:",0)==0) return true;
         std::string low=trim(s);
-        // 前缀含大写
         std::transform(low.begin(),low.end(),low.begin(),
             [](unsigned char c){ return (char)std::tolower(c); });
         return low.rfind("age1",0)==0 || low.rfind("x448-",0)==0
@@ -606,10 +592,9 @@ static bool collect_recipients(const std::string& spec,
     return true;
 }
 
-// 把归档明文展开
-// 先展开到同级暂
-// 同名文件撞车
-// 暂存目录
+// 先展开到同级暂存目录再逐项搬过去：归档里的条目可能与 dest_dir 下已有的
+// 同名文件撞车，边展开边覆盖会在中途失败时留下半新半旧的状态。
+// 暂存目录空了，删掉；里面还剩东西说明上面有失败，保留给用户查看
 static bool unpack_archive(const std::string& plain_path, const std::string& dest_dir,
                            bool force_overwrite) {
     if (!create_directory_recursive(dest_dir)) {
@@ -644,13 +629,10 @@ static bool unpack_archive(const std::string& plain_path, const std::string& des
     if (last_pct < 100) fprintf(stderr, "\rExtracting: 100%%");
     fprintf(stderr, "\n");
 
-    // 展开成功才删
     remove_file_utf8(plain_path);
 
-    // 把暂存目录里
-    // rename 整个暂存目录
-    // 顶层项逐个并入 dest_dir
-    // dest_dir 里已有
+    // 顶层项逐个并入 dest_dir：同名目录递归并，不整体替换，免得丢掉
+    // dest_dir 里已有的东西
     bool ok = true;
     std::vector<std::string> tops;
     if (!list_dir_names(tmp_dir, tops)) {
@@ -685,14 +667,13 @@ static bool unpack_archive(const std::string& plain_path, const std::string& des
             ok = false;
         }
     }
-    // 暂存目录空了，删
     if (ok) remove_tree(tmp_dir);
     else std::cerr << "Incomplete items are left at: " << tmp_dir << "\n";
     return ok;
 }
 
-// -pack
-// 归档字节流本身
+// -pack 本来
+// 归档字节流本身是普通明文，所以压缩、分卷、水印、密钥轮换都照常生效。
 static bool run_pack(const std::vector<std::string>& input_paths,
                      const std::string& output_dir,
                      const SecureBuffer& password,
@@ -703,7 +684,7 @@ static bool run_pack(const std::vector<std::string>& input_paths,
                      uint64_t split_bytes,
                      const WatermarkSpec* wm,
                      bool sha_sidecar) {
-    // 输出名
+    // 输出名策略
     std::string out_base = "archive";
     if (input_paths.size() == 1) {
         const std::string& in = input_paths[0];
@@ -779,7 +760,6 @@ static bool run_pack(const std::vector<std::string>& input_paths,
         ok = false;
     }
 
-    // 中间归档明文
     if (ok) secure_handle_source(tmp_archive, SourceDisposition::Wipe);
     else remove_file_utf8(tmp_archive);
 
@@ -789,8 +769,6 @@ static bool run_pack(const std::vector<std::string>& input_paths,
         return false;
     }
 
-    // 源文件处置
-    // 故目录输入只提
     if (source_action != 0) {
         for (const auto& in : input_paths) {
             if (fe_path_is_directory(in)) {
@@ -816,8 +794,6 @@ static bool run_pack(const std::vector<std::string>& input_paths,
     return ok;
 }
 
-// 非对称调度
-// 路径校验 / 符号链
 static bool run_asym(const std::vector<std::string>& input_paths,
                      const std::string& output_dir,
                      bool is_encrypt,
@@ -833,8 +809,7 @@ static bool run_asym(const std::vector<std::string>& input_paths,
                      uint64_t split_bytes = 0) {
     std::vector<std::string> recipients;
     if(is_encrypt) {
-        // r 收件人
-        // K 补充密钥库收件
+        // r 收件人公钥
         if(recipient_spec.empty()&&extra_recipients.empty()) {
             std::cerr<<"Asymmetric encryption requires -r <public key or public key file> "
                 <<"or -K <library key name>.\n";
@@ -867,7 +842,6 @@ static bool run_asym(const std::vector<std::string>& input_paths,
 
     bool all_ok=true;
     for(const std::string& in_path: input_paths) {
-        // 分卷输入先合并
         // 只换读取源
         SplitPlan plan;
         MergedTemp merged;
@@ -888,7 +862,6 @@ static bool run_asym(const std::vector<std::string>& input_paths,
             std::string base=in_path;
             size_t pos=base.find_last_of("/\\");
             std::string fname=(pos!=std::string::npos)?base.substr(pos+1):base;
-            // 容器自带文件名
             if(obfuscate_name) {
                 fname=make_obfuscated_basename(in_path,key_material);
             }
@@ -934,7 +907,6 @@ static bool run_asym(const std::vector<std::string>& input_paths,
             }
         }
 
-        // 路径策略校验 + 符
         // 输入路径
         if(!validate_io_paths(in_path,out_path,false)) {
             std::cerr<<"Path validation failed (config policy)\n";
@@ -956,7 +928,6 @@ static bool run_asym(const std::vector<std::string>& input_paths,
             }
         }
 
-        // 解密走 .prt 半成品 + 原
         // 失败
         bool ok=false;
         if(is_encrypt) {
@@ -997,7 +968,7 @@ static bool run_asym(const std::vector<std::string>& input_paths,
         }
         if(!ok) {
             std::cerr<<"Failed to process: "<<in_path<<"\n";
-            // 解密失败时核心
+            // 解密失败时核心层已安全擦除输出；加密失败（密文半成品）在此兜底删除
             remove_file_utf8(out_path);
             all_ok=false; continue;
         }
@@ -1018,36 +989,34 @@ static bool run_asym(const std::vector<std::string>& input_paths,
     return all_ok;
 }
 
-// 密钥包装
-// 公钥路线不需要
+// 密钥包装层
 static int run_keywrap(const std::string& in_path, const std::string& out_path,
                        const std::string& alg_name, const std::string& to_pub,
                        const SecureBuffer& password, bool force_overwrite) {
-    if(!keywrap_available()) { std::cerr<<"Key wrap requires an OpenSSL-enabled build\n"; return 1; }
+    if(!keywrap_available()) { std::cerr<<"Key wrap requires an OpenSSL-enabled build\n"; return FE_EXIT_FAIL; }
     const uint8_t by=keywrap_alg_from_name(alg_name);
     const bool is_pub = (by==2);
     if(!is_pub && password.empty()) {
         std::cerr<<"--wrap-key needs a password (-k / ENCRYPTOR_KEY / --key-stdin)\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
     if(is_pub && to_pub.empty()) {
         std::cerr<<"--wrap-key --wrap-alg pubkey needs --wrap-to <recipient public key>\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
     std::vector<unsigned char> dek;
     if(!keywrap_read_file(in_path, dek)) {
         std::cerr<<"Cannot read: "<<in_path<<"\n";
-        return 1;
+        return FE_EXIT_IO;
     }
     while(!dek.empty() && (dek.back()=='\n'||dek.back()=='\r')) dek.pop_back();
     if(dek.size()!=32) {
         std::cerr<<"Expected a 32-byte DEK, got " << dek.size() << " bytes\n";
         sodium_memzero(dek.data(), dek.size());
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
-    // 公钥串本身或存
     std::string pub_s;
     if(is_pub) {
         pub_s = to_pub;
@@ -1070,7 +1039,7 @@ static int run_keywrap(const std::string& in_path, const std::string& out_path,
                        salt, kek, ops, mem)) {
             std::cerr<<"Key derivation failed\n";
             sodium_memzero(dek.data(), dek.size());
-            return 1;
+            return FE_EXIT_FAIL;
         }
         have_kek=true;
     }
@@ -1084,15 +1053,15 @@ static int run_keywrap(const std::string& in_path, const std::string& out_path,
                                blob, err);
     sodium_memzero(dek.data(), dek.size());
     if(have_kek) sodium_memzero(kek, sizeof kek);
-    if(!ok) { std::cerr<<err<<"\n"; return 1; }
+    if(!ok) { std::cerr<<err<<"\n"; return FE_EXIT_FAIL; }
 
     if(!force_overwrite && file_exists_path(out_path)) {
         std::cerr<<"Refusing to overwrite: " << out_path << "\nUse -y to overwrite.\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
     if(!keywrap_write_file_exclusive(out_path, blob.data(), blob.size())) {
         std::cerr<<"Cannot write: " << out_path << "\n";
-        return 1;
+        return FE_EXIT_IO;
     }
     tighten_file_permissions(out_path);
     std::cerr<<"Wrapped DEK written to: " << out_path << "\n";
@@ -1104,32 +1073,31 @@ static int run_keywrap(const std::string& in_path, const std::string& out_path,
 static int run_unwrapkey(const std::string& in_path, const std::string& out_path,
                          const SecureBuffer& password, const std::string& priv_path,
                          bool force_overwrite) {
-    if(!keywrap_available()) { std::cerr<<"Key wrap requires an OpenSSL-enabled build\n"; return 1; }
+    if(!keywrap_available()) { std::cerr<<"Key wrap requires an OpenSSL-enabled build\n"; return FE_EXIT_FAIL; }
     std::vector<unsigned char> blob;
     if(!keywrap_read_file(in_path, blob)) {
         std::cerr<<"Cannot read: " << in_path << "\n";
-        return 1;
+        return FE_EXIT_IO;
     }
     if(blob.size()<6 || memcmp(blob.data(), "FEKW", 4)!=0) {
         std::cerr<<"Not a FEKW blob: " << in_path << "\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
     const uint8_t by=blob[5];
     const bool is_pub = (by==2);
 
     if(!is_pub && password.empty()) {
         std::cerr<<"This blob needs a password (-k / ENCRYPTOR_KEY / --key-stdin)\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
-    // 密码路线
     unsigned char kek[ARGON2_OUTPUT_LEN];
     bool have_kek=false;
     if(!is_pub) {
         const size_t salt_len=((size_t)blob[8]<<8)|blob[9];
         if(salt_len!=crypto_pwhash_SALTBYTES || blob.size()<12+salt_len) {
             std::cerr<<"Blob has no usable KDF salt\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         unsigned int ops=ARGON2_OPS_DEFAULT; unsigned int mem_kb=ARGON2_MEM_DEFAULT_KB;
         kdf_preset_params(global_config().kdf_preset, ops, mem_kb);
@@ -1137,17 +1105,17 @@ static int run_unwrapkey(const std::string& in_path, const std::string& out_path
         if(!derive_key((const unsigned char*)password.data(), password.size(),
                        blob.data()+12, kek, ops, mem)) {
             std::cerr<<"Key derivation failed\n";
-            return 1;
+            return FE_EXIT_FAIL;
         }
         have_kek=true;
     }
 
-    // 身份私钥串本身
+    // 身份私钥串本身或存放该串的文件都要能处理
     std::string priv_s;
     if(is_pub) {
         if(priv_path.empty()) {
             std::cerr<<"This blob needs the recipient identity: --identity <file or private key string>\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         priv_s = priv_path;
         std::vector<unsigned char> raw;
@@ -1158,7 +1126,7 @@ static int run_unwrapkey(const std::string& in_path, const std::string& out_path
                 if(!fe_keyfile::read_protected(priv_path,plain,fe_keyfile::PURPOSE_RAGE,wp,kerr)) {
                     sodium_memzero(raw.data(),raw.size());
                     std::cerr<<"Cannot decrypt the FEPK1 identity file: "<<kerr<<"\n";
-                    return 1;
+                    return FE_EXIT_AUTH;
                 }
                 while(!plain.empty()&&(plain.back()=='\n'||plain.back()=='\r')) plain.pop_back();
                 priv_s = plain;
@@ -1178,21 +1146,21 @@ static int run_unwrapkey(const std::string& in_path, const std::string& out_path
                                  have_kek?kek:nullptr, priv_s,
                                  dek, got_alg, err);
     if(have_kek) sodium_memzero(kek, sizeof kek);
-    if(!ok) { std::cerr<<err<<"\n"; return 1; }
+    if(!ok) { std::cerr<<err<<"\n"; return FE_EXIT_AUTH; }
     if(dek.size()!=32) {
         std::cerr<<"Unwrapped DEK has unexpected length\n";
         sodium_memzero(dek.data(), dek.size());
-        return 1;
+        return FE_EXIT_FAIL;
     }
 
     if(!force_overwrite && file_exists_path(out_path)) {
         std::cerr<<"Refusing to overwrite: " << out_path << "\nUse -y to overwrite.\n";
         sodium_memzero(dek.data(), dek.size());
-        return 1;
+        return FE_EXIT_USAGE;
     }
     const bool w=keywrap_write_file_exclusive(out_path, dek.data(), dek.size());
     sodium_memzero(dek.data(), dek.size());
-    if(!w) { std::cerr<<"Cannot write: " << out_path << "\n"; return 1; }
+    if(!w) { std::cerr<<"Cannot write: " << out_path << "\n"; return FE_EXIT_IO; }
     tighten_file_permissions(out_path);
     std::cerr<<"DEK written to: " << out_path << "\n";
     return 0;
@@ -1231,8 +1199,6 @@ static bool run_keygen(const std::string& output_dir,bool force_overwrite,uint8_
         return !bad;
     };
 
-    // H5c 覆盖保护外层做
-    // 私钥本体 FEPK1 加密
 
     const std::string priv_path=dir+"rage_private.txt";
 
@@ -1245,7 +1211,6 @@ static bool run_keygen(const std::string& output_dir,bool force_overwrite,uint8_
         return false;
     }
 
-    // FEPK1 全文加密写盘
     {
         std::string kerr;
         if(!fe_keyfile::write_protected(priv_path,priv,fe_keyfile::PURPOSE_RAGE,kerr)) {
@@ -1263,10 +1228,8 @@ static bool run_keygen(const std::string& output_dir,bool force_overwrite,uint8_
         return false;
     }
 
-    // stdout 只输出公钥
     std::cout<<pub<<"\n";
     std::cout.flush();
-    // stderr 输出其余信息
     std::cerr<<"Private key file: "<<priv_path<<"\n";
     std::cerr<<"Public key file : "<<pub_path<<"\n";
     std::cerr<<"Public key ("<<(algo==RECIP_ALGO_MLKEM?"MLKEM1-...":algo==RECIP_ALGO_X448?"X448-...":"age1...")
@@ -1354,8 +1317,6 @@ static bool run_derive(const std::string& output_dir,
         of.close();
         return !bad;
     };
-    // FEPK1 全文加密写盘
-    // 私钥本体不再明文落盘
 
     const std::string priv_path=dir+"rage_private.txt";
     const std::string salt_path=dir+"rage_derive_salt.txt";
@@ -1373,7 +1334,6 @@ static bool run_derive(const std::string& output_dir,
         return false;
     }
 
-    // FEPK1 全文加密写盘
     bool ok=false;
     {
         std::string kerr;
@@ -1423,8 +1383,7 @@ static bool run_pubkey(const SecureBuffer& identity) {
     return true;
 }
 
-// 功能2
-// 原始大小/明文 Blake2b/
+// 原始大小/明文 Blake2b/是否带加密名尾部。纯元数据预览，不验证密钥正确性。
 static bool run_info(const std::string& path) {
     PtdMeta meta;
     if(!read_ptd_metadata(path, meta)) {
@@ -1462,7 +1421,6 @@ static bool run_info(const std::string& path) {
     return true;
 }
 
-// 水印查看器
 static bool run_watermark(const std::string& path, const std::string& pub_pem, bool pqc) {
     WatermarkInfo wm;
     if(!read_watermark(path, wm, pub_pem, pqc)) {
@@ -1497,14 +1455,13 @@ static std::string normalize_identity(const SecureBuffer& buf) {
     return std::string(reinterpret_cast<const char*>(p+a), b-a);
 }
 
-// 密码材料本身
+// 密码材料本身是身份私钥串时按非对称通道处理：省得 -V/-R 漏写 -m x25519 直接失败。
 static bool looks_like_identity(const SecureBuffer& buf) {
     const std::string s=normalize_identity(buf);
     return s.rfind("AGE-SECRET-KEY-",0)==0 || s.rfind("MLKEM1SEC-",0)==0
         || s.rfind("X448SEC-",0)==0;
 }
 
-// 功能3
 static bool run_verify(const std::string& path, const SecureBuffer& pw,
                        const std::string& asym_identity) {
     if(verify_ptd(path, pw, asym_identity)) {
@@ -1515,7 +1472,6 @@ static bool run_verify(const std::string& path, const SecureBuffer& pw,
     return false;
 }
 
-// 功能15
 // 带 --rename
 static bool run_recover(const std::string& path, const SecureBuffer& pw, bool do_rename,
                         const std::string& asym_identity) {
@@ -1526,8 +1482,6 @@ static bool run_recover(const std::string& path, const SecureBuffer& pw, bool do
     }
     std::cout<<"Original name: "<<orig<<"\n";
     if(do_rename) {
-        // orig 来自密文尾部文
-        // "<..\..\evil>.ptd"
         bool bad = orig.empty() || orig.find_first_of("/\\") != std::string::npos
                 || orig.find("..") != std::string::npos
                 || orig.front() == '/' || orig.front() == '\\';
@@ -1561,7 +1515,6 @@ static bool run_recover(const std::string& path, const SecureBuffer& pw, bool do
     return true;
 }
 
-// 功能1
 // 索引
 static bool run_keylib(const std::vector<std::string>& words,
                        const std::string& as_name,
@@ -1651,13 +1604,13 @@ static bool run_keylib(const std::vector<std::string>& words,
             std::cerr<<"Usage: -L pub <name|keyfile>\n";
             return false;
         }
-        // 读取身份材料
+        // 读取身份材料（库内名称或任意路径），派生收件人公钥
         auto read_trimmed=[&](const std::string& path,std::string& out,std::string& err)->bool{
             std::ifstream f;
             if(!open_stream(f,path,std::ios::in|std::ios::binary)) {
                 err="Cannot open key file: "+path; return false;
             }
-            // 流式读取身份材
+            // 流式读取身份材料并封顶 256 KB，与 keylib 侧上限一致，避免大文件全量入内存
             std::string buf;
             {
                 char chunk[4096];
@@ -1711,7 +1664,6 @@ static bool run_keylib(const std::vector<std::string>& words,
         }
         std::cout<<pub<<"\n";
         if(in_library) {
-            // 回写缓存
             if(!keylib_set_public(words[1],pub,err))
                 std::cerr<<"Warning: could not cache the public key in the index: "<<err<<"\n";
             std::cerr<<"Public key (age1...) cached for '"<<words[1]<<"'.\n";
@@ -1737,11 +1689,7 @@ static bool run_keylib(const std::vector<std::string>& words,
     return false;
 }
 
-// 国庆节祝福
-// 为什么用 RAII 替换 std
-// 逐出口补打印既
-// 写过内容」
-// 祝福只进 stdout
+// 国庆节祝福。用 RAII 只打一次，逐出口补打印容易漏。祝福只进 stdout
 static std::tm local_now() {
     std::time_t t = std::time(nullptr);
     std::tm lt{};
@@ -1758,7 +1706,6 @@ static bool is_national_day_week() {
     return lt.tm_mon == 9 /* 10 月（0 基）*/ && lt.tm_mday >= 1 && lt.tm_mday <= 7;
 }
 
-// 中华人民共和国 1949-10
 static int motherland_age() {
     return local_now().tm_year + 1900 - 1949;
 }
@@ -1786,7 +1733,6 @@ struct NationalDaySuffix {
     ~NationalDaySuffix() {
         std::cout.rdbuf(old_);   // 先恢复真实缓冲
         if (buf_.any_ && is_national_day_week()) {
-            // 空行隔开
             // 祝福走 stderr
             std::cerr << "\nHappy " << motherland_age()
                       << "th Birthday to the People's Republic of China!\n";
@@ -1800,14 +1746,10 @@ static int main_impl(int argc,char* argv[]) {
     // 让控制台
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
-    // 改用 UTF-8 参数向量
     std::vector<std::string> argv_store=get_utf8_argv();
 #else
     std::vector<std::string> argv_store(argv, argv+argc);
 #endif
-    // CLI11 2.7.2 拒绝「单横线 + 多字
-    // 在交给 CLI11
-    // 必须
     {
         static const std::pair<const char*,const char*> kDashRewrite[] = {
             {"-be","--be"}, {"-bd","--bd"}, {"-x448","--x448"}, {"-de","--de"},
@@ -1833,7 +1775,7 @@ static int main_impl(int argc,char* argv[]) {
 
     if(sodium_init()<0) {
         std::cerr<<"libsodium initialization failed.\n";
-        return 1;
+        return FE_EXIT_FAIL;
     }
 
     // 加载 YAML 配置
@@ -1903,7 +1845,6 @@ static int main_impl(int argc,char* argv[]) {
     std::string new_keyfile_path; // 新密钥文件
     bool new_key_from_stdin=false;// 新密钥输入
 
-    // 帮助 / 无参数
     if(argc<=1) { print_usage(); return 0; }
     for(int k=1; k<argc; ++k) {
         std::string a=argv[k];
@@ -1924,9 +1865,8 @@ static int main_impl(int argc,char* argv[]) {
     std::string split_str;
     uint64_t random_offset=0, random_length=65536;
     std::string random_out; uint32_t random_repeat=1;
-    // 加密盘
+    // 加密盘入盘
     std::string vault_init_dir, vault_list_dir, vault_reindex_dir, into_vault_dir;
-    // M3 挂载点持久化 / M4 恢
     std::string vault_mount_dir, vault_mount_point;
     std::string vault_recovery_dir, vault_recovery_arg;
     std::string vault_rekey_dir, vault_recrypt_dir;
@@ -2045,7 +1985,7 @@ static int main_impl(int argc,char* argv[]) {
     app.add_option("--len,--length", random_length, "bytes to read (random-read, default 65536)");  // 读取长度
     app.add_option("--out,--random-out", random_out, "write extracted plaintext to file (default: stdout)");  // 片段输出
     app.add_option("--rep,--repeat", random_repeat, "repeat count for benchmarking (random-read)");  // 重复次数
-    // 加密盘
+    // 加密盘入盘
     app.add_option("--vi,--vault-init", vault_init_dir, "initialize a vault at <dir> (creates vault.meta with random salt)");  // 建加密盘
     app.add_option("--vl,--vault-list", vault_list_dir, "decrypt and list the vault index at <dir>");  // 列盘内文件
     app.add_option("--vri,--vault-reindex", vault_reindex_dir, "rescan <dir> and rebuild the encrypted index from .ptd headers");  // 重建索引
@@ -2057,10 +1997,8 @@ static int main_impl(int argc,char* argv[]) {
     app.add_option("--vrec,--vault-recovery", vault_recovery_dir,
         "recovery key ops on <dir>: gen|create [code]|open <code>|remove (use with --recovery-arg)");  // 恢复密钥
     app.add_option("--ra,--recovery-arg", vault_recovery_arg, "argument for --vault-recovery (subcommand / code)");  // 恢复密钥参数
-    // 改密/重加密
     app.add_option("--vrk,--vault-rekey", vault_rekey_dir, "change vault passphrase: rewrap every .ptd + re-seal index (needs old+new key)");  // 改盘密码
     app.add_option("--vrc,--vault-recrypt", vault_recrypt_dir, "re-encrypt vault contents to 64KB blocks (non-compressed), eliminating 1MiB legacy path");  // 盘内重加密
-    // 格式化盘
     app.add_option("--vf,--vault-format", vault_format_dir, "format the vault at <dir>: wipe every stored file and reset the index (keeps vault.meta/password)");  // 格式化盘
     app.add_option("--vs,--vault-snapshot", vault_snapshot_dir, "snapshot the vault at <dir> (pair with --snapshot-to)");  // 快照
     app.add_option("--snapshot-to", vault_snapshot_dest, "destination directory for --vault-snapshot");  // 快照目标
@@ -2100,8 +2038,6 @@ static int main_impl(int argc,char* argv[]) {
     g_contract.dry_run = f_dry_run;
     g_contract.progress_events = f_progress_events;
     if (f_progress_events) {
-        // 非 tty 下旧帧模式默
-        // 旧帧仍
 #ifdef _WIN32
         _putenv_s("FILEENCRYPTOR_PROGRESS_EVENTS", "1");
         _putenv_s(FE_FRAME_ENV, "1");
@@ -2115,7 +2051,7 @@ static int main_impl(int argc,char* argv[]) {
         std::string err;
         if (!fe::audit_keygen(audit_keygen_path, err)) {
             std::cerr << "[audit] " << err << "\n";
-            return 4;
+            return FE_EXIT_IO;
         }
         std::cout << "{\"ok\":true,\"key\":\"" << fe_json_escape(audit_keygen_path) << "\"}\n";
         return 0;
@@ -2167,7 +2103,7 @@ static int main_impl(int argc,char* argv[]) {
                 ok = false;
             }
         }
-        if (!ok) { std::cerr << "[audit] " << err << "\n"; return 4; }
+        if (!ok) { std::cerr << "[audit] " << err << "\n"; return FE_EXIT_IO; }
         std::cout << "{\"ok\":true,\"anchor\":\"" << fe_json_escape(to) << "\"}\n";
         return 0;
     }
@@ -2189,7 +2125,7 @@ static int main_impl(int argc,char* argv[]) {
                                          audit_strict, audit_sync_each,
                                          audit_keep_path, aerr)) {
                 std::cerr << "[audit] init failed: " << aerr << "\n";
-                if (audit_strict) return 4;
+                if (audit_strict) return FE_EXIT_IO;
             }
         }
         saf_set_audit_hook([](const SafAuditEvent& ev) {
@@ -2198,7 +2134,7 @@ static int main_impl(int argc,char* argv[]) {
         });
     }
 
-    // 解析后合并/校验
+    // ===== 解析后合并/校验 =====
     if(features_mode) {
 #ifdef FE_WITH_ZSTD
         std::cout<<"zstd=1\n";
@@ -2227,10 +2163,9 @@ static int main_impl(int argc,char* argv[]) {
         else if(ms=="aes-gcm"||ms=="aesgcm") mode=CryptoMode::AES_GCM;
         else if(ms=="sm4") mode=CryptoMode::SM4;
         else if(ms=="x25519"||ms=="x448") asym_mode=true;
-        else { std::cerr<<"Unknown mode: "<<ms<<"\n"; return 1; }
+        else { std::cerr<<"Unknown mode: "<<ms<<"\n"; return FE_EXIT_USAGE; }
     }
 
-    // 互斥动作合并
     {
         const int n_act = (f_encrypt?1:0)+(f_decrypt?1:0)+(f_bencrypt?1:0)+(f_bdecrypt?1:0)
             +(f_keygen?1:0)+(f_derive?1:0)+(f_pubkey?1:0)+(f_info?1:0)+(f_verify?1:0)+(f_randomread?1:0)
@@ -2243,7 +2178,7 @@ static int main_impl(int argc,char* argv[]) {
             +(!vault_restore_snap.empty()?1:0)
             +(!vault_share_dir.empty()?1:0)
             +(!cloud_uri.empty()?1:0);
-        if(n_act>1) { std::cerr<<"Multiple modes specified.\n"; return 1; }
+        if(n_act>1) { std::cerr<<"Multiple modes specified.\n"; return FE_EXIT_USAGE; }
         if(f_encrypt) action=ACTION_ENCRYPT;
         else if(f_decrypt) action=ACTION_DECRYPT;
         else if(f_bencrypt) action=ACTION_BATCH_ENCRYPT;
@@ -2298,7 +2233,7 @@ static int main_impl(int argc,char* argv[]) {
 
     // -watermark-extract：只读尾部水
     if(!wm_extract_path.empty()) {
-        if(action!=ACTION_NONE) { std::cerr<<"Multiple modes specified.\n"; return 1; }
+        if(action!=ACTION_NONE) { std::cerr<<"Multiple modes specified.\n"; return FE_EXIT_USAGE; }
         action=ACTION_WATERMARK;
         input_paths.push_back(wm_extract_path);
     }
@@ -2318,7 +2253,7 @@ static int main_impl(int argc,char* argv[]) {
         int cnt=(src_del?1:0)+(src_wipe?1:0)+(src_recycle?1:0);
         if(cnt>1) {
             std::cerr<<"Conflicting source handling options (-de / --wipe-source / --recycle-source).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(src_del) source_action=1;
         else if(src_wipe) source_action=2;
@@ -2327,26 +2262,26 @@ static int main_impl(int argc,char* argv[]) {
 
     if(!output_dir.empty() && path_has_traversal(output_dir)) {
         std::cerr<<"Output directory contains directory traversal (..): "<<output_dir<<"\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
     if(!split_str.empty()) {
         std::string serr;
         if(!parse_split_size(split_str,split_bytes,serr)) {
             std::cerr<<"Invalid --split size: "<<serr<<"\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
     }
 
     if(cl_given && compress_level==0) {
         std::cerr<<"--compression-level requires a non-zero integer: "
             "zstd level 1..22 (normal) or -1..-5 (fast).\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
     if(preview_max==0) {
         std::cerr<<"--max-bytes requires a positive integer.\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
     bool is_batch=(action==ACTION_BATCH_ENCRYPT||action==ACTION_BATCH_DECRYPT);
     bool is_encrypt=(action==ACTION_ENCRYPT||action==ACTION_BATCH_ENCRYPT);
@@ -2366,7 +2301,6 @@ if(wrap_mode || unwrap_mode) {
         // 包装层
         // -wrap-alg pubkey
         const bool pub_route = wrap_mode && keywrap_alg_from_name(wrap_alg) == 2;
-        // 解包路线要读 blob 头
         bool unwrap_pub = false;
         if(unwrap_mode) {
             std::vector<unsigned char> probe;
@@ -2376,13 +2310,12 @@ if(wrap_mode || unwrap_mode) {
         }
         SecureBuffer wrap_pwd;
         if(!pub_route && !unwrap_pub) {
-            // 密钥源优先级沿
+            // 密钥源优先级沿用主流程：-k <file> > ENCRYPTOR_KEY > --key-stdin > 交互
             if(!keyfile_path.empty()) {
-                // 与主流程同口径
                 std::ifstream kf;
                 if(!open_stream(kf, keyfile_path, std::ios::binary)) {
                     std::cerr<<"Cannot open key file: "<<keyfile_path<<"\n";
-                    return 1;
+                    return FE_EXIT_IO;
                 }
                 std::vector<char> kbuf;
                 const size_t kMaxKeyBytes = size_t(1) << 20;
@@ -2393,13 +2326,13 @@ if(wrap_mode || unwrap_mode) {
                         kbuf.insert(kbuf.end(), chunk, chunk + got);
                         if(kbuf.size() > kMaxKeyBytes) {
                             std::cerr<<"Key file too large (>1 MB): "<<keyfile_path<<"\n";
-                            return 1;
+                            return FE_EXIT_IO;
                         }
                     }
                 }
                 kf.close();
                 while(!kbuf.empty() && (kbuf.back()=='\n'||kbuf.back()=='\r')) kbuf.pop_back();
-                if(kbuf.empty()) { std::cerr<<"No key material in: "<<keyfile_path<<"\n"; return 1; }
+                if(kbuf.empty()) { std::cerr<<"No key material in: "<<keyfile_path<<"\n"; return FE_EXIT_AUTH; }
                 wrap_pwd = SecureBuffer(kbuf.data(), kbuf.size());
                 sodium_memzero(kbuf.data(), kbuf.size());
             }
@@ -2418,7 +2351,7 @@ if(wrap_mode || unwrap_mode) {
                 std::cout<<"Enter key wrap password: ";
                 std::vector<char> p = get_password();
                 while(!p.empty() && (p.back()=='\n'||p.back()=='\r')) p.pop_back();
-                if(p.empty()) { std::cerr<<"No key material provided.\n"; return 1; }
+                if(p.empty()) { std::cerr<<"No key material provided.\n"; return FE_EXIT_USAGE; }
                 wrap_pwd = SecureBuffer(p.data(), p.size());
                 sodium_memzero(p.data(), p.size());
                 p.clear();
@@ -2430,7 +2363,7 @@ if(wrap_mode || unwrap_mode) {
             if(wrap_out.empty() && !output_dir.empty()) {
                 if(!create_directory_recursive(output_dir)) {
                     std::cerr<<"Cannot create output directory: "<<output_dir<<"\n";
-                    return 1;
+                    return FE_EXIT_IO;
                 }
                 out = output_dir;
                 if(out.back()!='/' && out.back()!='\\') out += '/';
@@ -2445,7 +2378,7 @@ if(wrap_mode || unwrap_mode) {
         std::string pub_pem, err;
         if(!wm_generate_keypair(wm_keygen_path, pqc_on, pub_pem, err)) {
             std::cerr<<err<<"\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         std::cout<<pub_pem;
         std::cout.flush();
@@ -2459,31 +2392,26 @@ if(wrap_mode || unwrap_mode) {
         return 0;
     }
 
-    // 密钥生成无需输
     if(action==ACTION_KEYGEN) {
         uint8_t kalgo = RECIP_ALGO_X25519;
         if(pqc_on)                     kalgo = RECIP_ALGO_MLKEM;   // 默认
         else if(x448_mode)             kalgo = RECIP_ALGO_X448;
         return run_keygen(output_dir,force_overwrite,kalgo) ? 0 : 1;
     }
-    // -wm-keygen 分支已上移至
 
-    // 功能1
     if(action==ACTION_KEYLIB) {
         return run_keylib(input_paths,keylib_as,keylib_alias,keylib_notes,key_export_plain) ? 0 : 1;
     }
 
-    // 功能2
     if(action==ACTION_INFO) {
-        if(input_paths.empty()) { std::cerr<<"No input files specified.\n"; return 1; }
+        if(input_paths.empty()) { std::cerr<<"No input files specified.\n"; return FE_EXIT_USAGE; }
         bool all=true;
         for(const auto& p: input_paths) if(!run_info(p)) all=false;
         return all?0:1;
     }
 
-    // 水印查看
     if(action==ACTION_WATERMARK) {
-        if(input_paths.empty()) { std::cerr<<"No input files specified.\n"; return 1; }
+        if(input_paths.empty()) { std::cerr<<"No input files specified.\n"; return FE_EXIT_USAGE; }
         bool all=true;
         for(const auto& p: input_paths) if(!run_watermark(p, wm_verify_pem, pqc_on)) all=false;
         return all?0:1;
@@ -2501,32 +2429,31 @@ if(wrap_mode || unwrap_mode) {
        &&action!=ACTION_CLOUD_LS&&action!=ACTION_CLOUD_GET) {
         std::cerr<<"No input paths specified.\n";
         print_usage();
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
     // -pack 本来
     if(!is_batch&&!pack_mode&&input_paths.size()>1) {
         std::cerr<<"Single mode accepts only one input path.\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
-    // 源文件处置对加
 
-    // 压缩选项校验
+    // 压缩选项校验：仅对称加密可用；未集成 zstd 时拒绝；级别需在 zstd 支持范围内
     if(compress_level!=0) {
 #ifndef FE_WITH_ZSTD
         std::cerr<<"Compression requested but this build was compiled without zstd support.\n";
-        return 1;
+        return FE_EXIT_FAIL;
 #endif
         if(!is_encrypt) {
             std::cerr<<"-z/--compression-level is only valid for encryption (-e/-be).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         // zstd 级别范围
         if(compress_level<-5 || compress_level>22) {
             std::cerr<<"Invalid compression level "<<compress_level
                 <<": zstd accepts 1..22 (normal) or -1..-5 (fast).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
     }
 
@@ -2534,31 +2461,30 @@ if(wrap_mode || unwrap_mode) {
     if(pack_mode) {
         if(!is_encrypt) {
             std::cerr<<"--pack is only valid for encryption (-e/-be).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(input_paths.empty()) {
             std::cerr<<"--pack requires at least one file or directory to pack.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
     }
     if(no_extract&&!is_decrypt) {
         std::cerr<<"--no-extract is only valid for decryption (-d/-bd).\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
     // 分卷校验
     if(split_bytes>0) {
         if(!is_encrypt) {
             std::cerr<<"--split is only valid for encryption (-e/-be).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(split_bytes<(1ull<<20)) {
             std::cerr<<"--split size must be at least 1MB.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
     }
 
-    // 功能1
     // 必须
     std::vector<std::string> lib_recipients;
     if(!keylib_refs.empty()&&action!=ACTION_KEYLIB) {
@@ -2575,37 +2501,36 @@ if(wrap_mode || unwrap_mode) {
             [](const std::string& s){ return s.empty(); }),names.end());
         if(names.empty()) {
             std::cerr<<"-K requires at least one library key name.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(!asym_mode) {
             std::cerr<<"-K applies only to -m x25519/x448 mode.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         std::string kerr;
         if(is_encrypt) {
             if(!keylib_recipients(names,lib_recipients,kerr)) {
                 std::cerr<<kerr<<"\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
         } else {
             if(names.size()!=1) {
                 std::cerr<<"-K decrypt accepts exactly one identity name.\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
             if(!keyfile_path.empty()) {
                 std::cerr<<"Use either -k or -K, not both.\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
             if(!keylib_key_path(names[0],keyfile_path,kerr)) {
                 std::cerr<<kerr<<"\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
             std::cerr<<"Using identity '"<<names[0]<<"' from the key library.\n";
         }
     }
 
-    // AEGIS-256 可用性
-    // cron）明确拒绝并
+    // AEGIS-256 可用性检查，非交互（cron 等）直接拒
     if(is_encrypt&&mode==CryptoMode::AEGIS256) {
         bool interactive = stdin_is_interactive() && !key_from_stdin;
         bool refuse=false;
@@ -2613,22 +2538,19 @@ if(wrap_mode || unwrap_mode) {
         mode = resolve_encrypt_mode(mode, interactive, refuse, aegis_msg);
         if(refuse) {
             std::cerr<<aegis_msg<<"\n";
-            return 4;   // 语义化退出码
+            return FE_EXIT_IO;   // 语义化退出码
         }
     }
 
     // 密码输入
-    // 密钥来源优先级
     SecureBuffer password;
     bool used_key_source=false; // 非交互密钥源
     if(!keyfile_path.empty()) {
-        // 读取密钥文件原
         std::ifstream kf;
         if(!open_stream(kf,keyfile_path,std::ios::binary)) {
             std::cerr<<"Cannot open key file: "<<keyfile_path<<"\n";
-            return 1;
+            return FE_EXIT_IO;
         }
-        // 流式读取密钥文
         std::vector<char> kbuf;
         {
             const size_t kMaxKeyBytes = size_t(1) << 20;
@@ -2640,7 +2562,7 @@ if(wrap_mode || unwrap_mode) {
                     if(kbuf.size()>kMaxKeyBytes) {
                         kf.close();
                         std::cerr<<"Key file too large (>1 MB): "<<keyfile_path<<"\n";
-                        return 1;
+                        return FE_EXIT_IO;
                     }
                 }
             }
@@ -2648,21 +2570,20 @@ if(wrap_mode || unwrap_mode) {
         kf.close();
         if(kbuf.empty()) {
             std::cerr<<"Key file is empty: "<<keyfile_path<<"\n";
-            return 1;
+            return FE_EXIT_IO;
         }
-        // FEPK1 私钥识别
         if(kbuf.size()>=5 && std::memcmp(kbuf.data(),"FEPK1",5)==0) {
             std::string plain; bool wp=false; std::string kerr;
             if(!fe_keyfile::read_protected(keyfile_path,plain,fe_keyfile::PURPOSE_RAGE,wp,kerr)) {
                 sodium_memzero(kbuf.data(),kbuf.size());
                 std::cerr<<"Cannot decrypt the FEPK1 key file: "<<kerr<<"\n";
-                return 1;
+                return FE_EXIT_AUTH;
             }
             while(!plain.empty() && (plain.back()=='\n'||plain.back()=='\r')) plain.pop_back();
             if(plain.empty()) {
                 sodium_memzero(kbuf.data(),kbuf.size());
                 std::cerr<<"No key material in: "<<keyfile_path<<"\n";
-                return 1;
+                return FE_EXIT_AUTH;
             }
             password = SecureBuffer(plain.data(), plain.size());
             sodium_memzero(plain.data(), plain.size()); plain.clear();
@@ -2670,7 +2591,6 @@ if(wrap_mode || unwrap_mode) {
             used_key_source=true;
             log_event(LOG_INFO,"key_source",{{"type","keyfile-fepk1"},{"path",keyfile_path}});
         } else {
-            // 明文私钥告警
             const bool looks_priv =
                 (kbuf.size()>=15 && std::memcmp(kbuf.data(),"AGE-SECRET-KEY-",15)==0) ||
                 (kbuf.size()>=10 && std::memcmp(kbuf.data(),"MLKEM1SEC-",10)==0) ||
@@ -2687,9 +2607,7 @@ if(wrap_mode || unwrap_mode) {
         }
     }
     else if(key_from_stdin) {
-        // 安全通道
-        // age 身份
-        // 流式读取并封顶 1 MB
+        // 安全通道：age 身份从 stdin 读。流式读取并封顶 1 MB，防止恶意大管道撑爆内存。
         std::vector<char> sbuf;
         {
             const size_t kMaxStdinKeyBytes = size_t(1) << 20;
@@ -2700,17 +2618,16 @@ if(wrap_mode || unwrap_mode) {
                     sbuf.insert(sbuf.end(),chunk,chunk+got);
                     if(sbuf.size()>kMaxStdinKeyBytes) {
                         std::cerr<<"Key material from stdin too large (>1 MB).\n";
-                        return 1;
+                        return FE_EXIT_USAGE;
                     }
                 }
             }
         }
         // 交互
-        // 剥离尾部换行
         while(!sbuf.empty() && (sbuf.back()=='\n'||sbuf.back()=='\r')) sbuf.pop_back();
         if(sbuf.empty()) {
             std::cerr<<"No key material received from stdin (--key-stdin).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         password = SecureBuffer(sbuf.data(), sbuf.size());
         sodium_memzero(sbuf.data(), sbuf.size()); sbuf.clear();
@@ -2732,7 +2649,6 @@ if(wrap_mode || unwrap_mode) {
         }
     }
 
-    // 解密侧自动识别
     // 不必
     if(!asym_mode && !is_encrypt && used_key_source && looks_like_identity(password)) {
         for(const std::string& p: input_paths) {
@@ -2748,22 +2664,22 @@ if(wrap_mode || unwrap_mode) {
     }
 
     // ACTION_RANDOM_READ
-    // 压缩容器
+    // 压缩容器已
     if(action==ACTION_RANDOM_READ) {
         if(input_paths.empty()) {
             std::cerr<<"No input .ptd specified for random-read.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(!used_key_source) {
             std::cout<<"Enter password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         if(password.size()<6) {
             std::cerr<<"Password too short.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         const std::string& in=input_paths.front();
         std::vector<unsigned char> buf; bool compressed=false;
@@ -2777,12 +2693,10 @@ if(wrap_mode || unwrap_mode) {
         auto t1=std::chrono::steady_clock::now();
         if(!ok) {
             std::cerr<<"Random read failed (wrong password or unsupported container).\n";
-            return 1;
+            return FE_EXIT_AUTH;
         }
-        // 压缩容器已
         if(compressed)
             std::cerr<<"random-read: compressed container, whole-file decrypt window used.\n";
-        // 二进制输出
         if(random_out.empty()) {
 #ifdef _WIN32
             _setmode(_fileno(stdout),_O_BINARY);
@@ -2791,10 +2705,10 @@ if(wrap_mode || unwrap_mode) {
             std::cout.flush();
         } else {
             // 低危
-            if(!fe_create_output_no_follow(random_out)) return 1;
+            if(!fe_create_output_no_follow(random_out)) return FE_EXIT_IO;
             std::ofstream of;
             if(!open_stream(of,random_out,std::ios::out|std::ios::binary|std::ios::trunc)) {
-                std::cerr<<"Cannot open output file: "<<random_out<<"\n"; return 1;
+                std::cerr<<"Cannot open output file: "<<random_out<<"\n"; return FE_EXIT_IO;
             }
             of.write(reinterpret_cast<const char*>(buf.data()),(std::streamsize)buf.size());
         }
@@ -2810,14 +2724,14 @@ if(wrap_mode || unwrap_mode) {
         return 0;
     }
 
-    // 加密盘库管理动
+    // 加密盘库管理动作
     if(action==ACTION_VAULT_MOUNT) {
         if(vault_mount_dir.empty()||vault_mount_point.empty()) {
             std::cerr<<"--vault-mount requires a vault dir and a mount point (drive letter like V: or a Linux mount dir).\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         VaultMeta meta; std::string err;
-        if(!vault_meta_load(vault_mount_dir, meta, err)) { std::cerr<<"vault-mount failed: "<<err<<"\n"; return 1; }
+        if(!vault_meta_load(vault_mount_dir, meta, err)) { std::cerr<<"vault-mount failed: "<<err<<"\n"; return FE_EXIT_USAGE; }
         if(vault_mount_point=="-") {
             meta.mount_point.clear();
             std::cout<<"Mount point cleared for "<<vault_mount_dir<<"\n";
@@ -2825,14 +2739,13 @@ if(wrap_mode || unwrap_mode) {
             meta.mount_point=vault_mount_point;
             std::cout<<"Mount point for "<<vault_mount_dir<<" set to "<<vault_mount_point<<"\n";
         }
-        if(!vault_meta_save(vault_mount_dir, meta, err)) { std::cerr<<"vault-mount failed: "<<err<<"\n"; return 1; }
+        if(!vault_meta_save(vault_mount_dir, meta, err)) { std::cerr<<"vault-mount failed: "<<err<<"\n"; return FE_EXIT_IO; }
         return 0;
     }
-    // M4 恢复密钥
     if(action==ACTION_VAULT_RECOVERY) {
         VaultMeta meta; std::string err;
         if(!vault_meta_load(vault_recovery_dir, meta, err)) {
-            std::cerr<<"vault-recovery failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-recovery failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         std::string arg = vault_recovery_arg.empty() ? std::string("gen") : vault_recovery_arg;
         size_t sp = arg.find(' ');
@@ -2845,15 +2758,15 @@ if(wrap_mode || unwrap_mode) {
         }
         if(sub=="remove") {
             if(!vault_recovery_remove(vault_recovery_dir, err)) {
-                std::cerr<<"vault-recovery remove failed: "<<err<<"\n"; return 1;
+                std::cerr<<"vault-recovery remove failed: "<<err<<"\n"; return FE_EXIT_IO;
             }
             std::cout<<"Recovery file removed.\n"; return 0;
         }
         if(sub=="open") {
-            if(rest.empty()) { std::cerr<<"--recovery-arg \"open <48-digit code>\"\n"; return 1; }
+            if(rest.empty()) { std::cerr<<"--recovery-arg \"open <48-digit code>\"\n"; return FE_EXIT_USAGE; }
             SecureBuffer pw;
             if(!vault_recovery_load(vault_recovery_dir, rest, pw, err)) {
-                std::cerr<<"vault-recovery open failed: "<<err<<"\n"; return 1;
+                std::cerr<<"vault-recovery open failed: "<<err<<"\n"; return FE_EXIT_AUTH;
             }
             std::cout.write(pw.cdata(), (std::streamsize)pw.size())<<"\n";   // cdata
             std::cout<<"（上面是主密码；请立即改密并重新生成恢复密钥）\n";
@@ -2863,50 +2776,49 @@ if(wrap_mode || unwrap_mode) {
             if(!used_key_source) {
                 std::cout<<"Enter vault password: ";
                 std::vector<char> p=get_password();
-                if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+                if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
                 password=SecureBuffer(p.data(),p.size());
                 sodium_memzero(p.data(),p.size()); p.clear();
             }
             std::string code = rest.empty() ? vault_recovery_gen_code() : rest;
             if(!vault_recovery_create(vault_recovery_dir, password, code, err)) {
-                std::cerr<<"vault-recovery create failed: "<<err<<"\n"; return 1;
+                std::cerr<<"vault-recovery create failed: "<<err<<"\n"; return FE_EXIT_IO;
             }
             std::cout<<"Recovery file created.\nRecovery code: "<<code<<"\n";
             std::cout<<"警告：泄露恢复密钥即泄露盘访问权；请离线多处备份。\n";
             return 0;
         }
         std::cerr<<"vault-recovery: unknown subcommand '"<<sub<<"' (gen|create [code]|open <code>|remove)\n";
-        return 1;
+        return FE_EXIT_USAGE;
     }
 
-    // M4 改主密码
     if(action==ACTION_VAULT_REKEY) {
         VaultMeta meta; std::string err;
         if(!vault_meta_load(vault_rekey_dir, meta, err)) {
-            std::cerr<<"vault-rekey failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-rekey failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         if(!used_key_source) {
             std::cout<<"Enter CURRENT vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         std::vector<VaultEntry> entries;
         if(!vault_read_index(vault_rekey_dir, meta, password, entries, err)) {
-            std::cerr<<"vault-rekey: cannot unlock index ("<<err<<")\n"; return 1;
+            std::cerr<<"vault-rekey: cannot unlock index ("<<err<<")\n"; return FE_EXIT_AUTH;
         }
         SecureBuffer newpw;
         if(new_key_from_stdin) {                 // 非交互
             std::vector<char> sbuf((std::istreambuf_iterator<char>(std::cin)),
                                    std::istreambuf_iterator<char>());
-            if(sbuf.empty()) { std::cerr<<"No new key material received from stdin.\n"; return 1; }
+            if(sbuf.empty()) { std::cerr<<"No new key material received from stdin.\n"; return FE_EXIT_USAGE; }
             newpw=SecureBuffer(sbuf.data(), sbuf.size());
             sodium_memzero(sbuf.data(), sbuf.size()); sbuf.clear();
         } else {
             std::cout<<"Enter NEW vault password: ";
             std::vector<char> np=get_password();
-            if(np.empty()) { std::cerr<<"No new password provided.\n"; return 1; }
+            if(np.empty()) { std::cerr<<"No new password provided.\n"; return FE_EXIT_USAGE; }
             newpw=SecureBuffer(np.data(), np.size());
             sodium_memzero(np.data(), np.size()); np.clear();
         }
@@ -2917,18 +2829,18 @@ if(wrap_mode || unwrap_mode) {
             if(rewrap_file_with(ptd, password, newpw, /*quiet=*/true)) n_ok++;
             else { n_fail++; std::cerr<<"  rewrap failed: "<<e.rel_path<<"\n"; }
         }
-        if(n_fail) { std::cerr<<"vault-rekey aborted: "<<n_fail<<" container(s) failed, index untouched.\n"; return 1; }
-        // 索引换盐重封 + 保
+        if(n_fail) { std::cerr<<"vault-rekey aborted: "<<n_fail<<" container(s) failed, index untouched.\n"; return FE_EXIT_AUTH; }
+        // 索引换盐重封 + 保险文件重建（改主密码必须同步，否则旧密码副本失效）
         VaultMeta nm = meta;
         nm.salt.assign(crypto_pwhash_SALTBYTES, 0);
         randombytes_buf(nm.salt.data(), nm.salt.size());
         std::string js = vault_entries_to_json(entries);
         if(!vault_meta_save(vault_rekey_dir, nm, err) ||
            !vault_write_index(vault_rekey_dir, nm, newpw, js, err)) {
-            std::cerr<<"vault-rekey: index re-seal failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-rekey: index re-seal failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         if(vault_recovery_exists(vault_rekey_dir)) {
-            // 保险文件里是旧
+            // 保险文件里是旧密码副本，改密后必然失效；无恢复码无法重封 → 移除并提示重新生成
             std::string rerr;
             vault_recovery_remove(vault_rekey_dir, rerr);
             std::cout<<"注意：原恢复密钥已随旧密码失效并移除，请用 --vault-recovery create 重新生成。\n";
@@ -2937,29 +2849,26 @@ if(wrap_mode || unwrap_mode) {
         return 0;
     }
 
-    // M4 库内重加密
     if(action==ACTION_VAULT_RECRYPT) {
         VaultMeta meta; std::string err;
         if(!vault_meta_load(vault_recrypt_dir, meta, err)) {
-            std::cerr<<"vault-recrypt failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-recrypt failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         if(!used_key_source) {
             std::cout<<"Enter vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         std::vector<VaultEntry> entries;
         if(!vault_read_index(vault_recrypt_dir, meta, password, entries, err)) {
-            std::cerr<<"vault-recrypt: cannot unlock index ("<<err<<")\n"; return 1;
+            std::cerr<<"vault-recrypt: cannot unlock index ("<<err<<")\n"; return FE_EXIT_AUTH;
         }
-        // 只对「压缩」或「块 > 64KB」
         const uint32_t kTargetChunk = 64u*1024u;
         std::error_code ec;
         auto U = [](const std::string& s){ return std::filesystem::u8path(s); };
-        // M18
-        // 反斜杠让明文落
+        // 反斜杠让明文落到 tmpdir 之外，逐条校验拒绝。
         auto rel_safe = [](const std::string& rel) {
             if (rel.empty()) return false;
             if (rel.find('\\') != std::string::npos) return false;
@@ -2975,16 +2884,15 @@ if(wrap_mode || unwrap_mode) {
             return true;
         };
         std::string tmpdir = vault_recrypt_dir + "/.recrypt.tmp";
-        // M18
-        // 会跟随，明文便
+        // 会跟随，明文便会落到库外。先判链接再创建（竞态残留风险见下方注释）。
         if (path_is_symlink(tmpdir)) {
             std::cerr << "vault-recrypt: refusing to use a symlinked temp dir: " << tmpdir << "\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         std::filesystem::create_directories(U(tmpdir), ec);
         if (ec) {
             std::cerr << "vault-recrypt: cannot create temp dir: " << tmpdir << "\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         size_t converted=0, skipped=0, failed=0;
         for(const auto& e : entries) {
@@ -2998,9 +2906,6 @@ if(wrap_mode || unwrap_mode) {
                 failed++; continue;
             }
             std::string plain = tmpdir + "/" + e.rel_path;
-            // M18
-            // create_directories 会跟随已存
-            // "tmpdir/sub -> 库外" 这类预置
             // TOCTOU
             {
                 std::string acc = tmpdir;
@@ -3035,9 +2940,6 @@ if(wrap_mode || unwrap_mode) {
                                    nullptr, nullptr, nullptr, nullptr, kTargetChunk);
             std::filesystem::remove(U(plain), ec);
             if(!ok) { std::cerr<<"  re-encrypt failed: "<<e.rel_path<<"\n"; failed++; continue; }
-            // 原子替换旧容器
-            // M19
-            // rename 本身即原子覆盖
             std::filesystem::rename(U(newptd), U(ptd), ec);
             if(ec) { std::cerr<<"  replace failed: "<<e.rel_path<<"\n"; failed++; continue; }
             converted++;
@@ -3047,17 +2949,17 @@ if(wrap_mode || unwrap_mode) {
                  <<" (target chunk="<<kTargetChunk<<" bytes, non-compressed)\n";
         std::string rerr;
         if(!vault_reindex(vault_recrypt_dir, meta, password, rerr)) {
-            std::cerr<<"vault-recrypt: index rebuild failed: "<<rerr<<"\n"; return 1;
+            std::cerr<<"vault-recrypt: index rebuild failed: "<<rerr<<"\n"; return FE_EXIT_IO;
         }
         std::cout<<"Index rebuilt after recrypt.\n";
         return failed?1:0;
     }
 
     if(action==ACTION_VAULT_INIT) {
-        if(vault_init_dir.empty()) { std::cerr<<"--vault-init requires a directory.\n"; return 1; }
+        if(vault_init_dir.empty()) { std::cerr<<"--vault-init requires a directory.\n"; return FE_EXIT_USAGE; }
         VaultMeta meta; std::string err;
         if(!vault_meta_init(vault_init_dir, vault_init_dir, meta, err)) {
-            std::cerr<<"vault-init failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-init failed: "<<err<<"\n"; return FE_EXIT_USAGE;
         }
         if(!vault_mount_point.empty()&&meta.mount_point.empty()) {
             meta.mount_point=vault_mount_point;
@@ -3070,66 +2972,63 @@ if(wrap_mode || unwrap_mode) {
         return 0;
     }
     if(action==ACTION_VAULT_LIST) {
-        if(vault_list_dir.empty()) { std::cerr<<"--vault-list requires a directory.\n"; return 1; }
+        if(vault_list_dir.empty()) { std::cerr<<"--vault-list requires a directory.\n"; return FE_EXIT_USAGE; }
         VaultMeta meta; std::string err;
-        if(!vault_meta_load(vault_list_dir, meta, err)) { std::cerr<<"vault-list failed: "<<err<<"\n"; return 1; }
+        if(!vault_meta_load(vault_list_dir, meta, err)) { std::cerr<<"vault-list failed: "<<err<<"\n"; return FE_EXIT_IO; }
         if(!used_key_source) {
             std::cout<<"Enter vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         std::vector<VaultEntry> entries;
         if(!vault_read_index(vault_list_dir, meta, password, entries, err)) {
-            std::cerr<<"vault-list failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-list failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         std::cout<<"Vault index ("<<entries.size()<<" entries):\n";
         for(const auto& e: entries) {
-            // 三端统一过滤
             if(rel_first_reserved(e.rel_path)) continue;
             std::cout<<"  "<<e.rel_path<<"  ["<<e.algo<<"]  "<<e.size<<" bytes\n";
         }
         return 0;
     }
     if(action==ACTION_VAULT_REINDEX) {
-        if(vault_reindex_dir.empty()) { std::cerr<<"--vault-reindex requires a directory.\n"; return 1; }
+        if(vault_reindex_dir.empty()) { std::cerr<<"--vault-reindex requires a directory.\n"; return FE_EXIT_USAGE; }
         VaultMeta meta; std::string err;
-        if(!vault_meta_load(vault_reindex_dir, meta, err)) { std::cerr<<"vault-reindex failed: "<<err<<"\n"; return 1; }
+        if(!vault_meta_load(vault_reindex_dir, meta, err)) { std::cerr<<"vault-reindex failed: "<<err<<"\n"; return FE_EXIT_IO; }
         if(!used_key_source) {
             std::cout<<"Enter vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         if(!vault_reindex(vault_reindex_dir, meta, password, err)) {
-            std::cerr<<"vault-reindex failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-reindex failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         std::cout<<"Vault reindexed.\n";
         return 0;
     }
-    // 格式化
-    // 与「删库」不同
+    // 格式化盘
     if(action==ACTION_VAULT_FORMAT) {
-        if(vault_format_dir.empty()) { std::cerr<<"--vault-format requires a directory.\n"; return 1; }
+        if(vault_format_dir.empty()) { std::cerr<<"--vault-format requires a directory.\n"; return FE_EXIT_USAGE; }
         VaultMeta meta; std::string err;
-        if(!vault_meta_load(vault_format_dir, meta, err)) { std::cerr<<"vault-format failed: "<<err<<"\n"; return 1; }
+        if(!vault_meta_load(vault_format_dir, meta, err)) { std::cerr<<"vault-format failed: "<<err<<"\n"; return FE_EXIT_USAGE; }
         if(!used_key_source) {
             std::cout<<"Enter vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
         std::vector<VaultEntry> entries;
         if(!vault_read_index(vault_format_dir, meta, password, entries, err)) {
-            std::cerr<<"vault-format failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-format failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         size_t removed=0, failed_n=0;
-        // 全盘扫描删除
-        // 仅按索引删
-        // 扫目录删全部 .ptd
+        // 全盘扫描删除所有 .ptd：索引只记录文件逻辑名，磁盘上才是真实存储（随机名/store 映射）；
+        // 仅按索引删不干净，得扫目录把全部 .ptd 都清掉
         {
             std::error_code ec;
             std::filesystem::path vdir = std::filesystem::u8path(vault_format_dir);
@@ -3145,17 +3044,15 @@ if(wrap_mode || unwrap_mode) {
                 }
             }
         }
-        // 铁律
-        // 「格式化失败后文
-        // 失败时索引原样
+        // 铁律：格式化删不掉文件就别动索引，免得盘面和索引对不上
         if (failed_n) {
             std::cerr<<"vault-format failed: "<<failed_n<<" 个 .ptd 文件无法删除"
                      <<"（盘可能正被挂载或文件被占用）。索引未改动，盘内文件仍可访问；\n"
                      <<"请先卸载该加密盘后重试；若索引与盘面已不一致，可执行 --vault-reindex 重建索引。\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         if(!vault_write_index(vault_format_dir, meta, password, "[]", err)) {
-            std::cerr<<"vault-format failed: "<<err<<"\n"; return 1;
+            std::cerr<<"vault-format failed: "<<err<<"\n"; return FE_EXIT_IO;
         }
         std::cout<<"Vault formatted: "<<removed<<" file(s) removed.\n";
         return 0;
@@ -3165,30 +3062,30 @@ if(wrap_mode || unwrap_mode) {
     if(action==ACTION_VAULT_SNAPSHOT) {
         if(vault_snapshot_dir.empty()||vault_snapshot_dest.empty()) {
             std::cerr<<"--vault-snapshot requires <dir> and --snapshot-to <dest>.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         std::string err;
         if(!vault_snapshot(vault_snapshot_dir, vault_snapshot_dest, err)) {
             std::cerr<<"vault-snapshot failed: "<<err<<"\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         return 0;
     }
     if(action==ACTION_VAULT_CHECKSNAP) {
-        if(vault_checksnap_dir.empty()) { std::cerr<<"--vault-check-snapshot requires <dir>.\n"; return 1; }
+        if(vault_checksnap_dir.empty()) { std::cerr<<"--vault-check-snapshot requires <dir>.\n"; return FE_EXIT_USAGE; }
         std::string err;
         if(!vault_snapshot_verify(vault_checksnap_dir, err)) {
             std::cerr<<"vault-check-snapshot failed: "<<err<<"\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         return 0;
     }
     if(action==ACTION_VAULT_RESTORE) {
-        if(vault_restore_snap.empty()) { std::cerr<<"--vault-restore-snapshot requires <dir>.\n"; return 1; }
+        if(vault_restore_snap.empty()) { std::cerr<<"--vault-restore-snapshot requires <dir>.\n"; return FE_EXIT_IO; }
         std::string err;
         if(!vault_snapshot_restore(vault_restore_snap, vault_restore_to, err)) {
             std::cerr<<"vault-restore-snapshot failed: "<<err<<"\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         return 0;
     }
@@ -3197,19 +3094,19 @@ if(wrap_mode || unwrap_mode) {
     if(action==ACTION_VAULT_SHARE) {
         if(vault_share_dir.empty()||vault_share_vpath.empty()||vault_share_out.empty()) {
             std::cerr<<"--vault-share requires <dir>, --share-file <vpath> and --share-to <out.ptd>.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         std::vector<std::string> recips;
         std::string rerr;
         if(recipient_spec.empty()||!collect_recipients(recipient_spec,recips,rerr)||recips.empty()) {
             std::cerr<<"vault-share requires recipients: -r <public key or public key file>.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         std::string vp;
         if(!used_key_source) {
             std::cout<<"Enter vault password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No password provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No password provided.\n"; return FE_EXIT_USAGE; }
             vp.assign(p.data(),p.data()+p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         } else {
@@ -3218,7 +3115,7 @@ if(wrap_mode || unwrap_mode) {
         std::string err;
         bool ok=vault_share_file(vault_share_dir, vault_share_vpath, vault_share_out, vp, recips, err);
         sodium_memzero(&vp[0],vp.size());
-        if(!ok) { std::cerr<<"vault-share failed: "<<err<<"\n"; return 1; }
+        if(!ok) { std::cerr<<"vault-share failed: "<<err<<"\n"; return FE_EXIT_IO; }
         return 0;
     }
 
@@ -3230,12 +3127,12 @@ if(wrap_mode || unwrap_mode) {
         std::string werr;
         if(!saf_webdav_parse_uri(cloud_uri, wopt, werr)) {
             std::cerr<<"--cloud parse failed: "<<werr<<"\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         if(!cloud_user.empty()) wopt.user = cloud_user;
         if(!cloud_pass.empty()) wopt.pass = cloud_pass;
         auto be = saf_open_webdav(wopt);
-        if(!be) { std::cerr<<"cloud open failed: "<<saf_webdav_last_error()<<"\n"; return 1; }
+        if(!be) { std::cerr<<"cloud open failed: "<<saf_webdav_last_error()<<"\n"; return FE_EXIT_IO; }
 
         if(action==ACTION_CLOUD_LS) {
             std::vector<SafEntry> es;
@@ -3243,7 +3140,7 @@ if(wrap_mode || unwrap_mode) {
             if(st!=SAF_OK) {
                 std::cerr<<"cloud-ls failed: "<<saf_strerror(st)
                          <<" ("<<saf_webdav_last_error()<<")\n";
-                return 1;
+                return FE_EXIT_IO;
             }
             for(const auto& e : es) {
                 if(e.is_dir) std::cout<<"d    "<<e.name<<"/\n";
@@ -3269,21 +3166,21 @@ if(wrap_mode || unwrap_mode) {
         // ACTION_CLOUD_GET
         if(cloud_get_src.empty()||cloud_get_dst.empty()) {
             std::cerr<<"--cloud-get requires <remote path> and --cloud-to <local path>.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         uint64_t fsize=0, fmt=0; bool isdir=false;
         SafStatus st = be->stat(cloud_get_src,&fsize,&fmt,&isdir);
         if(st!=SAF_OK) {
             std::cerr<<"cloud-get: cannot stat '"<<cloud_get_src<<"': "<<saf_strerror(st)
                      <<" ("<<saf_webdav_last_error()<<")\n";
-            return 1;
+            return FE_EXIT_IO;
         }
-        if(isdir) { std::cerr<<"cloud-get: '"<<cloud_get_src<<"' is a directory.\n"; return 1; }
+        if(isdir) { std::cerr<<"cloud-get: '"<<cloud_get_src<<"' is a directory.\n"; return FE_EXIT_USAGE; }
         std::error_code lec;
         if(std::filesystem::exists(cloud_get_dst,lec)) {
             if(!force_overwrite) {
                 std::cerr<<"Output exists: "<<cloud_get_dst<<" (use -y to overwrite)\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
             std::filesystem::remove(cloud_get_dst,lec);
         }
@@ -3292,12 +3189,12 @@ if(wrap_mode || unwrap_mode) {
         if(st!=SAF_OK) {
             std::cerr<<"cloud-get: open remote failed: "<<saf_strerror(st)
                      <<" ("<<saf_webdav_last_error()<<")\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         st = saf_open_native_file(cloud_get_dst,'w',out);
         if(st!=SAF_OK) {
             std::cerr<<"cloud-get: cannot create '"<<cloud_get_dst<<"': "<<saf_strerror(st)<<"\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         SafPumpProgress prog;
         auto t0 = std::chrono::steady_clock::now();
@@ -3314,7 +3211,7 @@ if(wrap_mode || unwrap_mode) {
             std::fprintf(stderr,"\n");
             std::cerr<<"cloud-get failed: "<<saf_strerror(st)
                      <<" ("<<saf_webdav_last_error()<<")\n";
-            return 1;
+            return FE_EXIT_IO;
         }
         std::fprintf(stderr,"  \n");
         std::cout<<"downloaded "<<format_size(copied)<<" -> "<<cloud_get_dst
@@ -3322,7 +3219,6 @@ if(wrap_mode || unwrap_mode) {
         return 0;
     }
 
-    // 因此必须
     if(action==ACTION_DERIVE||action==ACTION_PUBKEY||
        action==ACTION_VERIFY||action==ACTION_RECOVER) {
         if(!used_key_source) {
@@ -3332,7 +3228,7 @@ if(wrap_mode || unwrap_mode) {
             if(action==ACTION_VERIFY||action==ACTION_RECOVER)
                 std::cout<<"Enter password: ";
             std::vector<char> p=get_password();
-            if(p.empty()) { std::cerr<<"No key material provided.\n"; return 1; }
+            if(p.empty()) { std::cerr<<"No key material provided.\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(p.data(),p.size());
             sodium_memzero(p.data(),p.size()); p.clear();
         }
@@ -3345,14 +3241,13 @@ if(wrap_mode || unwrap_mode) {
                 int min_classes = (cfg.min_password_classes > 0) ? cfg.min_password_classes : 3;
                 if(!weak_ok && !fe::password_policy::meets_policy(password.cdata(), password.size(), min_len, min_classes, preason)) {
                     std::cerr<<preason<<"\n";
-                    return 1;
+                    return FE_EXIT_USAGE;
                 }
             }
             return run_derive(output_dir,password,salt_spec,force_overwrite)?0:1;
         }
         if(action==ACTION_PUBKEY) return run_pubkey(password)?0:1;
         if(action==ACTION_VERIFY) {
-            // 非对称容器
             const std::string ident = (asym_mode||looks_like_identity(password))
                 ? normalize_identity(password) : std::string();
             bool all=true;
@@ -3370,13 +3265,12 @@ if(wrap_mode || unwrap_mode) {
         }
     }
 
-    set_write_sha256(cfg.write_sha256 || force_sha256); // 功能10
+    set_write_sha256(cfg.write_sha256 || force_sha256);
 
     if(is_encrypt && !asym_mode) {
         if(used_key_source) {
-            // M27
-            // password_policy 的 min_len
-            // 6 位短口令经非交
+            // password_policy 的 min_len 与 min_classes 两道都过
+            // 6 位短口令经非交互传入时也要拦，不能因为没人看着就放过去
             std::string preason;
             const Config& cfg = global_config();
             size_t min_len = (cfg.min_password_length > 0)
@@ -3384,7 +3278,7 @@ if(wrap_mode || unwrap_mode) {
             int min_classes = (cfg.min_password_classes > 0) ? cfg.min_password_classes : 3;
             if(!weak_ok && !fe::password_policy::meets_policy(password.cdata(), password.size(), min_len, min_classes, preason)) {
                 std::cerr<<preason<<"\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
         }
         else {
@@ -3399,7 +3293,7 @@ if(wrap_mode || unwrap_mode) {
                 if(!weak_ok && !fe::password_policy::meets_policy(pw1.data(), pw1.size(), min_len, min_classes, preason)) {
                     std::cerr<<preason<<"\n";
                     sodium_memzero(pw1.data(),pw1.size()); pw1.clear();
-                    return 1;
+                    return FE_EXIT_USAGE;
                 }
             }
 
@@ -3409,7 +3303,7 @@ if(wrap_mode || unwrap_mode) {
                 std::cerr<<"Passwords do not match.\n";
                 sodium_memzero(pw1.data(),pw1.size()); pw1.clear();
                 sodium_memzero(pw2.data(),pw2.size()); pw2.clear();
-                return 1;
+                return FE_EXIT_USAGE;
             }
             password = SecureBuffer(pw1.data(), pw1.size());
             sodium_memzero(pw1.data(),pw1.size()); pw1.clear();
@@ -3425,18 +3319,17 @@ if(wrap_mode || unwrap_mode) {
         }
         if(password.size()<6) {
             std::cerr<<"Password too short.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
     }
 
     bool all_ok=true;
+    bool partial_output=false;   // force 抢救出来的, 退出码给 5
 
-    // 密钥轮换
-    // 新密码必须显式
     if(action==ACTION_REWRAP) {
         if(new_keyfile_path.empty()&&!new_key_from_stdin) {
             std::cerr<<"--rewrap requires a new key source: --new-key-file <file> or --new-key-stdin.\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         bool all=true;
         for(const auto& p: input_paths) {
@@ -3445,19 +3338,17 @@ if(wrap_mode || unwrap_mode) {
         return all?0:1;
     }
 
-    // 目录输入 + 删除类
     if(is_encrypt && source_action!=0 && !pack_mode && !yes_source_delete) {
         if(!confirm_source_dir_removal(input_paths, source_action)) {
             std::cerr<<"Aborted.\n";
-            return 1;
+            return FE_EXIT_CANCEL;
         }
     }
 
     g_force_decrypt=force_decrypt;
 
-    // 加密盘入盘
     if(!into_vault_dir.empty() && is_encrypt) {
-        // 挂载读已支持压
+        // 挂载读已支持压缩，这里只是把压缩级别透传下去
         int vault_comp = compress_level;
         if(!cl_given && !f_compress) vault_comp = FE_COMPRESS_AUTO;
         // 入盘守卫
@@ -3467,7 +3358,7 @@ if(wrap_mode || unwrap_mode) {
         if (is_drive_root) {
             std::cerr<<"加密盘错误：'"<<into_vault_dir<<"' 为盘符挂载点（解密视图），并非加密盘存储目录。\n"
                      <<"请指定加密盘的存储目录（例如 D:\\Vault），而非已挂载的盘符。\n";
-            return 1;
+            return FE_EXIT_USAGE;
         }
         VaultMeta meta; std::string err;
         std::error_code ec_g;
@@ -3481,11 +3372,11 @@ if(wrap_mode || unwrap_mode) {
             if (!dir_empty) {
                 std::cerr<<"加密盘错误：'"<<into_vault_dir<<"' 不含 vault.meta 且非空，非合法加密盘，已拒绝写入以防误损数据。\n"
                          <<"若该盘已挂载，请改用其存储目录；若需新建加密盘，请提供空目录。\n";
-                return 1;
+                return FE_EXIT_USAGE;
             }
         }
         if(!vault_meta_init(into_vault_dir, into_vault_dir, meta, err)) {
-            std::cerr<<"加密盘初始化失败： "<<err<<"\n"; return 1;
+            std::cerr<<"加密盘初始化失败： "<<err<<"\n"; return FE_EXIT_USAGE;
         }
         // MSVC 窄串
         auto fs_p = [](const std::string& s){ return std::filesystem::u8path(s); };
@@ -3501,11 +3392,11 @@ if(wrap_mode || unwrap_mode) {
                 files.push_back(p);
             }
         }
-        if(files.empty()) { std::cerr<<"未找到可入盘的源文件。\n"; return 1; }
+        if(files.empty()) { std::cerr<<"未找到可入盘的源文件。\n"; return FE_EXIT_USAGE; }
         if(password.empty()) {
             std::cout<<"请输入密码：";
             std::vector<char> pw=get_password();
-            if(pw.empty()){ std::cerr<<"未提供密码。\n"; return 1; }
+            if(pw.empty()){ std::cerr<<"未提供密码。\n"; return FE_EXIT_USAGE; }
             password=SecureBuffer(pw.data(),pw.size());
             sodium_memzero(pw.data(),pw.size()); pw.clear();
         }
@@ -3519,14 +3410,11 @@ if(wrap_mode || unwrap_mode) {
         auto rel_of = [&](const std::string& src) -> std::string {
             std::string rel;
             std::filesystem::path srcp = fs_p(src);
-            // 词法相对库根
-            // lexically_relative 纯词法、不碰 I/O，跨盘/
+            // lexically_relative 纯词法、不碰 I/O，跨盘/路径不存在也不会抛或失败。
             std::filesystem::path r = srcp.lexically_relative(fs_p(into_vault_dir));
             if (!r.empty() && r.u8string().compare(0, 2, "..") != 0) {
                 rel = norm(r.u8string());
             } else {
-                // 外部源/跨盘
-                // 带盘符才能区分
                 std::filesystem::path r2 = srcp.lexically_relative(srcp.root_path());
                 std::string tail = r2.empty() ? srcp.filename().u8string() : norm(r2.u8string());
                 std::string rn = srcp.root_name().u8string();   // Windows: "D:"；UNC: "\\srv\share"
@@ -3539,8 +3427,7 @@ if(wrap_mode || unwrap_mode) {
             return rel;
         };
 
-        // 目录条目
-        // 整条消失
+        // 目录条目：空的目录壳不登记进去，不然索引里会留下一堆没内容的条目
         {
             std::vector<std::string> dirs;
             for (const auto& p : input_paths) {
@@ -3571,7 +3458,6 @@ if(wrap_mode || unwrap_mode) {
             uintmax_t fs_sz=std::filesystem::file_size(fs_p(s), sec);
             if(!sec && fs_sz!=(uintmax_t)-1) total_bytes += (uint64_t)fs_sz;   // 量不到
         }
-        // 并行
         int cfg_threads = global_config().worker_threads;
         int nt = cfg_threads > 0 ? cfg_threads : 0;
         if (nt <= 0) {
@@ -3585,9 +3471,7 @@ if(wrap_mode || unwrap_mode) {
         if ((size_t)nt > files.size()) nt = (int)files.size();
         if (nt < 1) nt = 1;
 
-        // 整批共享一份随
         // 仅 ~53MB/s
-        // 挂载盘读取时 KEK 缓
         unsigned char shared_salt[crypto_pwhash_SALTBYTES];
         unsigned char shared_kek[ARGON2_OUTPUT_LEN];
         randombytes_buf(shared_salt, sizeof(shared_salt));
@@ -3596,7 +3480,7 @@ if(wrap_mode || unwrap_mode) {
         if (!derive_key((const unsigned char*)password.data(), password.size(),
                         shared_salt, shared_kek, vops, (size_t)vmem_kb * 1024)) {
             std::cerr << "密钥派生失败。\n";
-            return 1;
+            return FE_EXIT_AUTH;
         }
 
         feui::BatchProgress prog;
@@ -3606,7 +3490,6 @@ if(wrap_mode || unwrap_mode) {
         std::atomic<bool> any_fail{false};
         const auto vault_start = std::chrono::steady_clock::now();
         std::atomic<bool> display_stop{false};
-        // worker 告警先入队
         std::mutex note_mtx;
         std::vector<std::string> notes;
         auto note = [&](const std::string& s) { std::lock_guard<std::mutex> lk(note_mtx); notes.push_back(s); };
@@ -3699,8 +3582,6 @@ if(wrap_mode || unwrap_mode) {
                     if (use_frame) prog.setSlot(slot, std::string(), 0, 0, false);
                     continue;
                 }
-                // 周期性落盘
-                // 而源文件
                 // 最坏只丢尾批
                 if (((i + 1) & 15) == 0) {
                     std::string ferr;
@@ -3728,7 +3609,6 @@ if(wrap_mode || unwrap_mode) {
         if (display_thread.joinable()) display_thread.join();
         if (use_frame) {
             // 末帧用
-            // 以最终值刷新
             prog.setFileStats(done.load(std::memory_order_relaxed),
                               failed.load(std::memory_order_relaxed), 0, total_files);
             prog.render(true);   // 收尾强制
@@ -3741,24 +3621,21 @@ if(wrap_mode || unwrap_mode) {
             for (const auto& s : notes) std::cerr << s << "\n";
         }
 
-        // 显式 flush 索引
-        // 失败必须判负
-        // 只 Warning
+        // 显式 flush 索引。失败必须判负，不能只 Warning
+        // 索引没落盘等于这批文件的条目没写进去，后面重建索引能找回，但本次入盘是失败的
         {
             std::string ferr;
             if (!vault_flush_index(into_vault_dir, meta, password, ferr)) {
                 std::cerr << "入盘失败：索引末尾落盘失败（" << ferr << "）。\n"
                           << "最后一批文件的索引条目未写入，但其 .ptd 已在盘上、源文件已按策略处置。\n"
                           << "请立即对 " << into_vault_dir << " 执行 --vault-reindex 从 .ptd 文件头重建索引找回。\n";
-                return 1;
+                return FE_EXIT_IO;
             }
         }
         const size_t n_done = done.load(), n_fail = failed.load();
-        // 写宿主统计文件
         // 与 process_files 一致：经
         if (const char* stats_path = std::getenv("FILEENCRYPTOR_STATS_FILE")) {
             // 低危
-            // ，创建走 no
             std::string sp(stats_path);
             bool blocked = path_is_symlink(sp);
             if (!blocked) {
@@ -3789,35 +3666,40 @@ if(wrap_mode || unwrap_mode) {
                 }
             }
         }
-        // 退出码语义
-        // 视为任务完成
         if (n_done == 0 && n_fail > 0) {
             std::cerr << "入盘失败：未写入任何文件，失败 " << n_fail << " 个（详见上方日志）。\n";
-            return 1;
+            return FE_EXIT_FAIL;
         }
-        // 收尾统计必显式
-        // 仅靠帧内 FILES 行
         std::cout << "入盘完成：" << n_done << "/" << total_files << " 个文件已写入 " << into_vault_dir;
         if (n_fail > 0) std::cout << "（" << n_fail << " 个失败，详见上方日志）";
         std::cout << "\n" << std::flush;
+        // 写进去一部分、也挂了一部分，得说清楚是部分成功
+        if (n_fail > 0) g_fail_exit = FE_EXIT_PARTIAL;
         all_ok=true;
     }
     else if(asym_mode) {
         // 输出名策略
         all_ok=run_asym(input_paths,output_dir,is_encrypt,source_action,force_overwrite,recipient_spec,keyfile_path,password,
             obfuscate_name||global_config().obfuscate_names,lib_recipients,mode,compress_level,split_bytes);
+        if(!all_ok) g_fail_exit = fe_last_fail_auth() ? FE_EXIT_AUTH : FE_EXIT_IO;
     }
     else if(pack_mode) {
         all_ok=run_pack(input_paths,output_dir,password,mode,source_action,
                         force_overwrite,compress_level,split_bytes,
                         wm_spec.enabled?&wm_spec:nullptr,force_sha256||write_sha256_enabled());
+        if(!all_ok) g_fail_exit = FE_EXIT_IO;
     }
     else if(is_batch) {
         all_ok=process_files(input_paths,output_dir,password,mode,is_encrypt,source_action,force_overwrite,num_threads,restore_name,compress_level,wm_spec.enabled?&wm_spec:nullptr,split_bytes);
+        if(!all_ok) {
+            // 有成功有失败是「部分成功」，和「全失败」不是一回事，退出码要分开
+            uint64_t bdone=0, bfail=0;
+            fe_batch_last_counts(bdone,bfail);
+            g_fail_exit = (bdone>0) ? FE_EXIT_PARTIAL : FE_EXIT_IO;
+        }
     }
     else {
-        // 单文件处理放入 lambda
-        // 跨过带非平凡析
+        // 单文件处理放入 lambda：用 early-return 替代 goto cleanup_password，
         all_ok = [&]() -> bool {
             const std::string& in_path=input_paths[0];
             // 管道输入
@@ -3826,8 +3708,8 @@ if(wrap_mode || unwrap_mode) {
 #ifdef _WIN32
                 (void)_setmode(_fileno(stdin),_O_BINARY);
 #endif
-                // 解开 cerr/cin 对 cout
-                // 与 AggWriter
+                // 解开 cerr/cin 对 cout 的绑定，不然管道输出时提示会跟着一起冲出去
+                // 与 AggWriter 那边一样
                 std::cerr.tie(nullptr);
                 std::cin.tie(nullptr);
                 pipe_in=&std::cin;
@@ -3837,15 +3719,15 @@ if(wrap_mode || unwrap_mode) {
                 std::cerr.tie(nullptr);
                 std::cin.tie(nullptr);
             }
-            // 目录不属于单文
             // 会打印 "Encrypting: <目录>"
             if(fe_path_is_directory(in_path)) {
                 std::cerr<<"Input is a directory: "<<in_path<<"\n"
                          <<"Use -be / -bd (batch) to process directories.\n";
+                g_fail_exit = FE_EXIT_USAGE;
                 return false;
             }
-            // 分卷输入
-            // 合并产物
+            // 分卷输入先合并成完整件；解密输出的名字仍按原卷名推导，
+            // 合并产物的名字得跟着第一卷走
             SplitPlan plan;
             MergedTemp merged;
             std::string src_path=in_path;
@@ -3853,6 +3735,7 @@ if(wrap_mode || unwrap_mode) {
                 std::string perr;
                 if(!resolve_decrypt_input(in_path,plan,perr)) {
                     std::cerr<<"Error: "<<perr<<"\n";
+                    g_fail_exit = FE_EXIT_IO;
                     return false;
                 }
                 if(plan.from_volumes) {
@@ -3862,7 +3745,7 @@ if(wrap_mode || unwrap_mode) {
                              <<" volume(s), merging before decryption.\n";
                 }
             }
-            // 输出名
+            // 输出名策略
             std::string name_path=plan.from_volumes ? base_ptd_of(in_path) : in_path;
             if(name_path.empty()) name_path=in_path;
             if(in_path=="-") name_path="stdin";   // 管道输入无真实
@@ -3888,7 +3771,6 @@ if(wrap_mode || unwrap_mode) {
 
             if(action==ACTION_DECRYPT) {
                 std::string lower=in_path;
-                // 仅对 ASCII 字节转小写
                 std::transform(lower.begin(),lower.end(),lower.begin(),
                     [](unsigned char c){ return (char)std::tolower(c); });
                 if(lower.size()<4||lower.substr(lower.size()-4)!=".ptd") {
@@ -3900,7 +3782,6 @@ if(wrap_mode || unwrap_mode) {
                         out_path.substr(out_path.size()-4)==".PTD")) {
                     out_path=out_path.substr(0,out_path.size()-4);
                 }
-                // 混淆文件名
                 {
                     std::string orig_name;
                     if(read_original_name(src_path,orig_name,password)&&!orig_name.empty()) {
@@ -3920,14 +3801,10 @@ if(wrap_mode || unwrap_mode) {
                 out_path+=".ptd";
             }
 
-            // 续传无缝衔接
-            // 跳过覆盖确认
             bool has_resume_meta=false;
             {
-                // M21
                 // <out>.fe_tmp_<FNV>.prs
                 // 续传场景
-                // 短路、静默覆盖已
                 ProgressInfo pi;
                 if(fe_load_progress(is_encrypt?atomic_output_tmp_path(out_path):out_path,pi)) {
                     if(is_encrypt) has_resume_meta=true;
@@ -3942,7 +3819,6 @@ if(wrap_mode || unwrap_mode) {
             }
 
             // 覆盖提示
-            // 预览模式不落盘
             if(!force_overwrite && !has_resume_meta && !preview_mode) {
                 std::ifstream test;
                 if(open_stream(test,out_path,std::ios::in)&&test.good()) {
@@ -3957,8 +3833,7 @@ if(wrap_mode || unwrap_mode) {
             bool ok;
             if(is_encrypt) {
                 if(f_stdout) {
-                    // 管道输出
-                    // 走 RawStreamBuf
+                    // 管道输出：走 RawStreamBuf，别用 cout
                     std::cerr<<"Encrypting to stdout: "<<in_path<<"\n";
                     RawStreamBuf raw(stdout);
                     std::ostream data_out(&raw);
@@ -3977,13 +3852,10 @@ if(wrap_mode || unwrap_mode) {
                     fflush(stdout);
                 } else {
                 std::cout<<"Encrypting: "<<in_path<<" -> "<<out_path<<"\n";
-                // 原子落盘
-                // 替换到
-                // 路径
+                // 原子落盘：先写临时文件，再替换到目标路径
                 AtomicOutput atomic_out(out_path);
                 const std::string enc_target = atomic_out.path();
                 // 防御性兜底
-                // 而非未捕获导致 std
                 try {
                     ok=encrypt_file(in_path,enc_target,password,mode,nullptr,true,compress_level,
                                     false,nullptr,wm_spec.enabled?&wm_spec:nullptr,
@@ -3995,7 +3867,6 @@ if(wrap_mode || unwrap_mode) {
                     fprintf(stderr,"Error: encryption failed (unexpected exception)\n");
                     ok=false;
                 }
-                // 自校验已过才提
                 if(ok && !atomic_out.commit()) ok=false;
                 if(ok && source_action!=0) {
                     if(!secure_handle_source(in_path, static_cast<SourceDisposition>(source_action))) {
@@ -4004,7 +3875,7 @@ if(wrap_mode || unwrap_mode) {
                     }
                 }
                 }
-                if(ok && !f_stdout && write_sha256_enabled()) write_sha256_sidecar(out_path); // 功能10
+                if(ok && !f_stdout && write_sha256_enabled()) write_sha256_sidecar(out_path);
                 if(ok && !f_stdout && split_bytes>0) {
                     std::string serr;
                     if(!finish_encrypt_split(out_path,split_bytes,
@@ -4013,16 +3884,17 @@ if(wrap_mode || unwrap_mode) {
                         ok=false;
                     }
                 }
+                // 加密这边不涉及口令，失败基本都是落盘/读取
+                if(!ok) g_fail_exit = FE_EXIT_IO;
             }
             else {
                 if(f_stdout) {
-                    // 管道输出
-                    // 走 RawStreamBuf
+                    // 管道输出：走 RawStreamBuf
                     std::cerr<<"Decrypting to stdout: "<<src_path<<"\n";
                     RawStreamBuf raw(stdout);
                     std::ostream data_out(&raw);
                     try {
-                        // 状态走 stderr
+                        // 状态走 stderr，别混进管道
                         std::function<void(size_t,size_t)> noop_cb=[](size_t,size_t){};
                         ok=decrypt_file(src_path, std::string(), password,
                             preview_mode?noop_cb:nullptr, /*silent=*/true, /*resume=*/true,
@@ -4035,6 +3907,8 @@ if(wrap_mode || unwrap_mode) {
                         fprintf(stderr,"Error: decryption failed (unexpected exception)\n");
                         ok=false;
                     }
+                if(!ok && g_last_output_untrusted) partial_output=true;
+                if(!ok) g_fail_exit = fe_last_fail_auth() ? FE_EXIT_AUTH : FE_EXIT_IO;
                     fflush(stdout);   // 明文全部刷出
                     return ok;
                 }
@@ -4056,10 +3930,10 @@ if(wrap_mode || unwrap_mode) {
                     fprintf(stderr,"Error: decryption failed (unexpected exception)\n");
                     ok=false;
                 }
+                if(!ok && g_last_output_untrusted) partial_output=true;
+                if(!ok) g_fail_exit = fe_last_fail_auth() ? FE_EXIT_AUTH : FE_EXIT_IO;
                 // 归档容器
-                // 放在源处置
                 if(ok && !no_extract && !preview_mode && archive_probe(out_path)) {
-                    // 归档铺进 -o 指定
                     std::string dest_dir = output_dir;
                     if(dest_dir.empty()) {
                         size_t sl = src_path.find_last_of("/\\");
@@ -4071,12 +3945,13 @@ if(wrap_mode || unwrap_mode) {
                     } else {
                         ok=unpack_archive(out_path,dest_dir,force_overwrite);
                     }
+                    if(!ok) g_fail_exit = FE_EXIT_IO;
                 }
-                // 解密成功后同样
-                // -wipe-source 安全擦除、-
+                // 解密成功后同样按所选方式处理源文件（此处为 .ptd）：-de 删除、
+                // -wipe-source 安全擦除、其它按移动处理
                 if(ok && source_action!=0) {
-                    // 输入来自分卷
-                    // 归一没认出分卷
+                    // 输入来自分卷时每一卷都要处置。归一没认出分卷时按 base 名兜底枚举，
+                    // 避免只删掉被挑中的那一卷
                     std::vector<std::string> victims=plan.from_volumes
                         ? plan.volumes : std::vector<std::string>{in_path};
                     if(!plan.from_volumes) {
@@ -4088,6 +3963,7 @@ if(wrap_mode || unwrap_mode) {
                         if(!secure_handle_source(v, static_cast<SourceDisposition>(source_action))) {
                             std::cerr<<"Error: could not process source file: "<<v<<"\n";
                             ok=false;
+                            g_fail_exit = FE_EXIT_IO;
                         }
                     }
                 }
@@ -4096,7 +3972,10 @@ if(wrap_mode || unwrap_mode) {
         }();
     }
 
-    return all_ok ? 0 : 1;
+    if(partial_output) return FE_EXIT_PARTIAL;
+    if(!all_ok) return g_fail_exit;                          // 失败了，看记下来的原因
+    if(g_fail_exit==FE_EXIT_PARTIAL) return FE_EXIT_PARTIAL;  // 干了一半，也得报出来
+    return FE_EXIT_OK;
 }
 
 #ifdef _WIN32
@@ -4113,7 +3992,6 @@ if(wrap_mode || unwrap_mode) {
 
 // -json
 // 批量进度帧走 fputs
-// 既有 return 点
 int main(int argc, char* argv[]) {
     bool json = false, help = false;
     for (int i = 1; i < argc; ++i) {

@@ -1,9 +1,7 @@
 // fe_winfsp
-// 「进程本身即服务」
-// 解锁 vault、起 IPC、挂载，不依
 #include "fe_common.h"
 #if FE_HAVE_WINFSP
-// TOKEN_USER 等需 _WIN32_WINNT >=
+// TOKEN_USER 等需 _WIN32_WINNT >= 0x0500 才在 winnt.h 中可见（windows.h 的版本守卫会拦）
 #ifndef _WIN32_WINNT
 #  define _WIN32_WINNT 0x0601
 #endif
@@ -32,49 +30,37 @@
 #pragma comment(lib, "user32.lib")     
 #pragma comment(lib, "wtsapi32.lib")   // WTSGetActiveConsoleSessionId
 
-// 调试输出
+// 调试输出（FE_MOUNT_DEBUG=1 时打印每次回调，定位 0xC0000010 等）
 #define WFDBG(...) do { if (getenv("FE_MOUNT_DEBUG")) fprintf(stderr, __VA_ARGS__); } while (0)
 
 std::string g_svc_vault, g_svc_pass, g_svc_mp, g_svc_lib;
 bool g_svc_rw = false;            // M6 可写挂载开关
 
-// 单调时钟毫秒
+// 单调时钟毫秒，供空闲守护计时
 static uint64_t wf_now_ms() {
     using namespace std::chrono;
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
-// 权威锁定态
 static bool fe_is_locked() { return !g_ipc_unlocked.load(std::memory_order_relaxed); }
 
-// M5 前台活动判定
-// 「前台程序」= 交互
-// 后台服务
-// 它们对盘内文件
-// EnumWindows 能看到用户窗口
-// 窗口
-// M7
-static std::mutex& g_idle_mtx = fe_idle_decision_mutex();   // 保护「刷新活动 ↔
-static std::mutex g_fg_snap_mtx;               // 单独保护前台快
-static DWORD     g_my_session = 0;             // mounter 自身
-static bool      g_fg_can_enum = false;        // 能否枚举本
-static std::atomic<bool> g_fg_stop{false};     // 前台快照线程退
+// 后台服务。EnumWindows 能看到用户窗口，按窗口判定；SCM 服务场景（session 0）枚举不到别会话的窗口
+static std::mutex& g_idle_mtx = fe_idle_decision_mutex();   // 保护「刷新活动 ↔ 空闲判定」
+static std::mutex g_fg_snap_mtx;               // 单独保护前台快照
+static DWORD     g_my_session = 0;             // mounter 自身所在会话
+static bool      g_fg_can_enum = false;        // 能否枚举本会话窗口
+static std::atomic<bool> g_fg_stop{false};     // 前台快照线程退出
 static std::thread g_fg_thread;                // 后台周期刷新
 static std::thread g_watchdog_thread;          // M5 空闲看门狗
 
-// 可见顶层窗口进
-// I/O 热路径只读取
 struct FgSnapshot {
     DWORD                     foreground_pid = 0;
     std::unordered_set<DWORD> visible_pids;
 };
 static FgSnapshot g_fg_snap;
 
-// 挂载上下文
 struct FeCtx { bool is_dir; std::string vpath; PVOID dir_buffer; DWORD owner_pid; };
 
-// M5+
-// 目录句柄，计入
-// 无从续期）
+// 当前打开的文件，用来判断「只有前台程序在用」这个续期条件
 static std::mutex                        g_open_mtx;
 static std::unordered_set<const FeCtx*>  g_open_files;
 
@@ -83,16 +69,13 @@ static BOOL CALLBACK fg_enum_cb(HWND h, LPARAM param) {
     if (!IsWindowVisible(h)) return TRUE;                              // 隐藏窗
     wchar_t cls[64] = { 0 };
     GetClassNameW(h, cls, 64);
-    // PseudoConsoleWindow 是控制台程序自
-    // 任务栏不显示它
-    // 操作加密盘
+    // PseudoConsoleWindow 是控制台程序自己造的窗口，任务栏不显示它
     bool pseudo_console = (wcscmp(cls, L"PseudoConsoleWindow") == 0);
     if (!pseudo_console && (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;   // 工具/浮动窗不计
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
     if (pid) s->visible_pids.insert(pid);
     // 旧式控制台窗口
-    // 此为兼容分支）
     if (!pseudo_console && wcscmp(cls, L"ConsoleWindowClass") == 0 && pid) {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
@@ -111,10 +94,8 @@ static BOOL CALLBACK fg_enum_cb(HWND h, LPARAM param) {
     return TRUE;
 }
 
-// 在「局部」快照上枚
-// 关键
-// 一旦
-// 因此先
+// 关键：前台进程 + 可见窗口集合，
+// 一旦这窗口被关掉、程序还在前台，也算用户离开了
 static FgSnapshot fg_build_snapshot() {
     FgSnapshot s;
     HWND fg = GetForegroundWindow();
@@ -147,7 +128,7 @@ static void fg_init_session() {
     g_fg_thread = std::thread(fg_snapshot_thread);
 }
 
-// 判定进程是否
+// 判定进程是否为「前台程序」（调用方须持有 g_idle_mtx）。
 // PID=0
 // 快照
 static bool pid_is_fg_locked(DWORD pid) {
@@ -157,22 +138,16 @@ static bool pid_is_fg_locked(DWORD pid) {
     if (!ProcessIdToSessionId(pid, &sess)) return true;
     if (!g_fg_can_enum) return sess == g_my_session;  // 服务态
     if (sess != g_my_session) return false;           // 别会话进程
-    // 锁内直接判定
     std::lock_guard<std::mutex> lk(g_fg_snap_mtx);
     if (pid == g_fg_snap.foreground_pid) return true;
     return g_fg_snap.visible_pids.count(pid) > 0;
 }
 
-// 前台访问
-// 本次锁定）
-// 杜绝「判定
 static void fe_note_if_fg(DWORD pid) {
     std::lock_guard<std::mutex> lk(g_idle_mtx);
     if (pid_is_fg_locked(pid))
         g_last_fg_activity_ms.store(wf_now_ms(), std::memory_order_relaxed);
 }
-// M5+
-// 内部走 pid_is_fg_locked）。锁内
 static bool fg_holds_open_file_locked() {
     std::lock_guard<std::mutex> lk(g_open_mtx);
     for (const FeCtx* c : g_open_files) {
@@ -223,12 +198,8 @@ void fe_notify_locked_access(DWORD owner_pid);   // 前向声明
 static void launch_gui_if_needed();   // 前向声明
 static NTSTATUS wf_st(VDiskStatus st) {
     if (st == VDISK_OK) return STATUS_SUCCESS;
-    // 锁定态一律拒绝
-    // 「设备未
+    // 锁定态一律拒绝访问（而非 DEVICE_NOT_READY）：让 Explorer 明确报「拒绝访问」，
     if (st == VDISK_E_LOCKED) {
-        // 注意
-        // 被资源管理器刷
-        // 解锁提示只
         return STATUS_ACCESS_DENIED;
     }
     if (st == VDISK_E_NOTFOUND) return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -237,11 +208,10 @@ static NTSTATUS wf_st(VDiskStatus st) {
     return FspNtStatusFromWin32(ERROR_READ_FAULT);
 }
 
-// 解锁通知
-// Explorer 后台刷
-// 但后台刷发生
-// 窗口收紧到 3s
-// 后台枚举
+// 解锁通知的空闲判定。
+// Explorer 后台刷图标时会短暂占用前台，但后台刷发生时用户没有输入活动，
+// 借此区分，杜绝「莫名其妙弹解锁窗」。
+// 窗口收紧到 3s：后台枚举、搜索索引不算用户操作，借此彻底区分
 static const uint32_t kNotifyIdleWindowMs = 3000;
 static bool user_recently_active(uint32_t max_idle_ms) {
     LASTINPUTINFO li;
@@ -251,9 +221,6 @@ static bool user_recently_active(uint32_t max_idle_ms) {
     return (GetTickCount() - li.dwTime) < max_idle_ms;
 }
 
-// 访问进程是否
-// 后台枚举、搜索索
-// 借此彻底区分「用
 static bool is_foreground_process(DWORD pid) {
     if (pid == 0) return true;   // 拿不到 PID 保守放行
     HWND fg = GetForegroundWindow();
@@ -263,16 +230,15 @@ static bool is_foreground_process(DWORD pid) {
     return fgPid == pid;
 }
 
-// 锁定态
+// 锁定态拒访
 // 8 秒节流
 static std::mutex                g_locked_notify_mtx;
 static std::unordered_map<std::string, uint64_t> g_last_locked_notify;  // vault -> 上次写毫秒
 void fe_notify_locked_access(DWORD owner_pid) {
     const std::string vault = g_svc_vault;
     if (vault.empty()) return;
-    // 仅前台进程
     if (!is_foreground_process(owner_pid)) return;
-    // 用户近期无输入 =
+    // 用户近期无输入 = 后台程序触发的锁定访问，不打扰（置于节流前，省一次哈希表操作）
     if (!user_recently_active(kNotifyIdleWindowMs)) return;
     uint64_t now = wf_now_ms();
     {
@@ -289,14 +255,11 @@ void fe_notify_locked_access(DWORD owner_pid) {
     for (char c : vault) { h ^= (unsigned char)c; h *= 0x100000001b3ULL; }
     char nm[64]; snprintf(nm, sizeof nm, "fe_locked_%016llx.event", (unsigned long long)h);
     std::string path = dir + "\\" + nm;
-    // 防符号链接劫持
     FILE* f = fe_open_write_nofollow(path, false);
     if (f) { fprintf(f, "vault=%s\nmount=%s\n", vault.c_str(), g_svc_mp.c_str()); fclose(f); }
-    // 事件已落盘
     launch_gui_if_needed();
 }
 
-// 检测 GUI 进程是否存
 static bool gui_process_running() {
     bool found = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -315,7 +278,6 @@ static bool gui_process_running() {
                     std::wstring base = (p == std::wstring::npos) ? s : s.substr(p + 1);
                     if (_wcsicmp(base.c_str(), L"FileEncryptorGUI.WinUI3.exe") == 0) found = true;
                 }
-                // 查询失败改判「未
                 CloseHandle(h);
             }
             if (found) break;
@@ -325,8 +287,7 @@ static bool gui_process_running() {
     return found;
 }
 
-// 校验待拉起
-// 同用户预设 FE_GUI_PATH 指
+// 校验待拉起的 GUI 路径
 static bool gui_path_allowed(const std::wstring& wp) {
     auto lower = [](std::wstring s) { for (auto& c : s) c = (wchar_t)towlower(c); return s; };
     std::wstring p = lower(wp);
@@ -356,7 +317,7 @@ static bool gui_path_allowed(const std::wstring& wp) {
     return false;
 }
 
-// 锁定访问时确保 GUI
+// 锁定访问时确保 GUI 在前台可用：未运行则启动（路径优先 FE_GUI_PATH，回退安装目录）。
 // 同一用户
 static void launch_gui_if_needed() {
     if (gui_process_running()) return;
@@ -381,7 +342,6 @@ static PSECURITY_DESCRIPTOR wf_build_sd() {
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
         DWORD sz = 0;
         GetTokenInformation(tok, TokenUser, nullptr, 0, &sz);   // 首次必失败
-        // TOKEN_USER 的首字段即 PSID；手动
         if (sz >= sizeof(void*) * 2 && sz <= 1024) {
             std::vector<BYTE> buf(sz);
             if (GetTokenInformation(tok, TokenUser, buf.data(), sz, &sz) && sz >= sizeof(void*) * 2) {
@@ -430,18 +390,14 @@ static NTSTATUS wf_fill_sd(PSECURITY_DESCRIPTOR buf, SIZE_T* PSize) {
     return STATUS_SUCCESS;
 }
 
-// 资源管理器显示
 static const wchar_t* const kVolumeLabel = L"加密磁盘";
 
-// 库内元数据文件
-// 计算「盘容量 = 盘内
 static uint64_t wf_file_size(const std::string& utf8_path) {
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (!GetFileAttributesExW(utf8_to_wide(utf8_path).c_str(), GetFileExInfoStandard, &fad)) return 0;
     return ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
 }
 
-// 递归汇总目录内
 static uint64_t wf_dir_size_w(const std::wstring& dir, int depth = 0) {
     uint64_t total = 0;
     std::wstring base = dir;
@@ -454,7 +410,6 @@ static uint64_t wf_dir_size_w(const std::wstring& dir, int depth = 0) {
         std::wstring name = fd.cFileName;
         if (name == L"." || name == L"..") continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            // 低危 A 组
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
             if (depth >= 32) continue;
             total += wf_dir_size_w(base + name, depth + 1);
@@ -473,7 +428,6 @@ static NTSTATUS wf_GetVolumeInfo(FSP_FILE_SYSTEM*, FSP_FSCTL_VOLUME_INFO* Volume
     WFDBG("[fe] GetVolumeInfo\n");
     // 容量口径
     // 必须给非零 FreeSize
-    // 枚举/访问行
     uint64_t used = 0, total = 0;
     if (!g_wv->stat_space || g_wv->stat_space(g_wh, &used, &total) != VDISK_OK || total == 0) {
         total = 64ull << 20;
@@ -488,7 +442,6 @@ static NTSTATUS wf_GetVolumeInfo(FSP_FILE_SYSTEM*, FSP_FSCTL_VOLUME_INFO* Volume
     VolumeInfo->TotalSize = total;
     VolumeInfo->FreeSize  = (total > used) ? (total - used) : 0;
     // VolumeLabelLength 单位是「字节」
-    // 误按字符数填
     VolumeInfo->VolumeLabelLength = (UINT16)(wcslen(kVolumeLabel) * sizeof(WCHAR));
     wcscpy_s(VolumeInfo->VolumeLabel, sizeof VolumeInfo->VolumeLabel / sizeof(WCHAR), kVolumeLabel);
     return STATUS_SUCCESS;
@@ -508,7 +461,7 @@ static NTSTATUS wf_open_common(PWSTR FileName, UINT32 CreateOptions, UINT32 Gran
     PVOID* PFileContext, FSP_FSCTL_FILE_INFO* FileInfo) {
     std::string vp = wfspath_to_vpath(FileName);
     if (vp.empty()) return STATUS_OBJECT_NAME_INVALID;
-    // 锁定态
+    // 锁定态拒访
     if (fe_is_locked()) { fe_notify_locked_access((DWORD)FspFileSystemOperationProcessId()); return STATUS_ACCESS_DENIED; }
     uint64_t size = 0, mtime = 0; uint8_t isdir = 0;
     VDiskStatus st = g_wv->getattr(g_wh, vp.c_str(), &size, &mtime, &isdir);
@@ -519,15 +472,12 @@ static NTSTATUS wf_open_common(PWSTR FileName, UINT32 CreateOptions, UINT32 Gran
     FeCtx* c = new (std::nothrow) FeCtx{ isdir != 0, vp, nullptr, 0 };
     if (!c) return STATUS_INSUFFICIENT_RESOURCES;
     // Create/Open 请求
-    // 记到上下文
     c->owner_pid = (DWORD)FspFileSystemOperationProcessId();
-    // 前台程序打开盘
     fe_note_if_fg(c->owner_pid);
     if (getenv("FE_MOUNT_DEBUG"))
         fprintf(stderr, "[fe] open '%s' pid=%lu isdir=%d fg=%d\n",
                 vp.c_str(), (unsigned long)c->owner_pid, (int)isdir,
                 (int)pid_is_fg_locked(c->owner_pid));
-    // M5+
     if (!isdir) { std::lock_guard<std::mutex> lk(g_open_mtx); g_open_files.insert(c); }
     *PFileContext = c;
     if (FileInfo) wf_fill_fileinfo(FileInfo, isdir != 0, size, mtime);
@@ -537,15 +487,13 @@ static NTSTATUS wf_Open(FSP_FILE_SYSTEM*, PWSTR FileName, UINT32 CreateOptions, 
     PVOID* PFileContext, FSP_FSCTL_FILE_INFO* FileInfo) {
     return wf_open_common(FileName, CreateOptions, GrantedAccess, PFileContext, FileInfo);
 }
-// Create 与 Open 签名不同
-// 可写挂载
-// 只读挂载
+// 可写挂载：文件不存在则创建（O_CREAT 语义，CREATE_NEW 时已存在应返 STATUS_OBJECT_NAME_COLLISION）。
+// 只读挂载：存在即只读打开，不存在返 NOT_FOUND（等价 Open）。
 static NTSTATUS wf_Create(FSP_FILE_SYSTEM*, PWSTR FileName, UINT32 CreateOptions, UINT32 GrantedAccess,
     UINT32 FileAttributes, PSECURITY_DESCRIPTOR, UINT64 AllocationSize,
     PVOID* PFileContext, FSP_FSCTL_FILE_INFO* FileInfo) {
     std::string vp = wfspath_to_vpath(FileName);
     if (vp.empty()) return STATUS_OBJECT_NAME_INVALID;
-    // H8
     if (fe_is_locked()) return STATUS_ACCESS_DENIED;
     WFDBG("[fe] Create '%s' rw=%d dir=%d\n", vp.c_str(), g_svc_rw ? 1 : 0,
           (FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
@@ -564,14 +512,13 @@ static NTSTATUS wf_Create(FSP_FILE_SYSTEM*, PWSTR FileName, UINT32 CreateOptions
     }
     return wf_open_common(FileName, CreateOptions, GrantedAccess, PFileContext, FileInfo);
 }
-// 重命名 / 移动
+// 重命名 / 移动：库层 vdisk_rename 已处理文件改名与目录递归（含 .ptd 搬运）。
 static NTSTATUS wf_Rename(FSP_FILE_SYSTEM*, PVOID FileContext, PWSTR FileName, PWSTR NewFileName, BOOLEAN ReplaceIfExists) {
     std::string old_vp = wfspath_to_vpath(FileName);
     std::string new_vp = wfspath_to_vpath(NewFileName);
     if (old_vp.empty() || new_vp.empty()) return STATUS_OBJECT_NAME_INVALID;
     WFDBG("[fe] Rename '%s' -> '%s' replace=%d\n", old_vp.c_str(), new_vp.c_str(), ReplaceIfExists ? 1 : 0);
     if (!g_svc_rw) return STATUS_ACCESS_DENIED;   // 只读拒绝
-    // H8
     if (fe_is_locked()) return STATUS_ACCESS_DENIED;
     FeCtx* rc = (FeCtx*)FileContext;
     if (rc)     fe_note_if_fg(rc->owner_pid);
@@ -591,9 +538,7 @@ static VOID wf_Cleanup(FSP_FILE_SYSTEM*, PVOID FileContext, PWSTR FileName, ULON
     if (!c) return;
     // 删除
     WFDBG("[fe] Cleanup '%s' flags=0x%lX\n", c->vpath.c_str(), (unsigned long)Flags);
-    // H8
     if ((Flags & FspCleanupDelete) && g_svc_rw && !fe_is_locked()) {
-        // 前台程序发起删
         fe_note_if_fg(c->owner_pid);
         // 目录
         // 用 !c->is_dir 拦掉目录 →
@@ -602,7 +547,6 @@ static VOID wf_Cleanup(FSP_FILE_SYSTEM*, PVOID FileContext, PWSTR FileName, ULON
               st == VDISK_OK ? "ok" : g_wv->strerror(st));
     }
     if (c->dir_buffer) FspFileSystemDeleteDirectoryBuffer(&c->dir_buffer);
-    // M5+
     { std::lock_guard<std::mutex> lk(g_open_mtx); g_open_files.erase(c); }
     delete c;
 }
@@ -620,7 +564,6 @@ static NTSTATUS wf_Read(FSP_FILE_SYSTEM*, PVOID FileContext, PVOID Buffer,
     *PBytesTransferred = (ULONG)len;
     return STATUS_SUCCESS;
 }
-// M6 写支持
 static NTSTATUS wf_Write(FSP_FILE_SYSTEM*, PVOID FileContext, PVOID Buffer,
     UINT64 Offset, ULONG Length, BOOLEAN, BOOLEAN, PULONG PBytesTransferred,
     FSP_FSCTL_FILE_INFO* FileInfo) {
@@ -658,8 +601,6 @@ static NTSTATUS wf_GetFileInfo(FSP_FILE_SYSTEM*, PVOID FileContext, FSP_FSCTL_FI
     WFDBG("[fe] GetFileInfo '%s'\n", c ? c->vpath.c_str() : "?");
     if (!c) return STATUS_INVALID_PARAMETER;
     // 锁定态拒访
-    // 注意
-    // 会误触发弹窗
     if (fe_is_locked()) { return STATUS_ACCESS_DENIED; }
     uint64_t size = 0, mtime = 0; uint8_t isdir = 0;
     g_wv->getattr(g_wh, c->vpath.c_str(), &size, &mtime, &isdir);
@@ -669,7 +610,6 @@ static NTSTATUS wf_GetFileInfo(FSP_FILE_SYSTEM*, PVOID FileContext, FSP_FSCTL_FI
 static NTSTATUS wf_GetDirInfoByName(FSP_FILE_SYSTEM*, PVOID, PWSTR FileName, FSP_FSCTL_DIR_INFO* DirInfo) {
     std::string vp = wfspath_to_vpath(FileName);
     if (vp.empty()) return STATUS_OBJECT_NAME_INVALID;
-    // H8
     if (fe_is_locked()) return STATUS_ACCESS_DENIED;
     uint64_t size = 0, mtime = 0; uint8_t isdir = 0;
     VDiskStatus st = g_wv->getattr(g_wh, vp.c_str(), &size, &mtime, &isdir);
@@ -681,8 +621,6 @@ static NTSTATUS wf_GetDirInfoByName(FSP_FILE_SYSTEM*, PVOID, PWSTR FileName, FSP
     memcpy(DirInfo->FileNameBuf, wb.c_str(), wb.size() * sizeof(WCHAR));
     return STATUS_SUCCESS;
 }
-// 目录枚举缓存已
-// 缓存过期窗口内
 // 卡顿
 
 static NTSTATUS wf_ReadDirectory(FSP_FILE_SYSTEM* FileSystem, PVOID FileContext0, PWSTR, PWSTR Marker,
@@ -690,12 +628,8 @@ static NTSTATUS wf_ReadDirectory(FSP_FILE_SYSTEM* FileSystem, PVOID FileContext0
     FeCtx* c = (FeCtx*)FileContext0;
     WFDBG("[fe] ReadDirectory '%s'\n", c ? c->vpath.c_str() : "?");
     if (!c || !c->is_dir) return STATUS_INVALID_DEVICE_REQUEST;
-    // 锁定态
-    // 「== VDISK_OK」判空后照常返回
-    // 解锁提示永不触
+    // 锁定态拒访。解锁提示这会儿永远发不出去，别指望它
     if (fe_is_locked()) { fe_notify_locked_access(c->owner_pid); return STATUS_ACCESS_DENIED; }
-    // 浏览目录同样算
-    // M5 空闲守护
     fe_note_if_fg(c->owner_pid);
     // 首页
     bool first_page = (Marker == NULL);
@@ -703,7 +637,6 @@ static NTSTATUS wf_ReadDirectory(FSP_FILE_SYSTEM* FileSystem, PVOID FileContext0
     if (first_page) {
         uint64_t n = 0;
         if (g_wv->readdir(g_wh, c->vpath.c_str(), nullptr, &n) == VDISK_OK && n > 0) {
-            // M5
             if (n > kFeMaxDirEntries) {
                 WFDBG("[fe] readdir '%s' n=%llu exceeds cap %llu\n", c->vpath.c_str(),
                       (unsigned long long)n, (unsigned long long)kFeMaxDirEntries);
@@ -726,7 +659,7 @@ static NTSTATUS wf_ReadDirectory(FSP_FILE_SYSTEM* FileSystem, PVOID FileContext0
                 FSP_FSCTL_DIR_INFO* di = &buf.D;
                 std::wstring wb = utf8_to_wide(ents[i].name);
                 // 防御
-                // 若按实际长度填 di->Size
+                // 若按实际长度填 di->Size 会栈溢出。超长直接跳过该条目（Windows 组件名上限 255，正常不会触发）。
                 if (wb.size() > 512) continue;
                 memset(di, 0, sizeof(buf));
                 di->Size = (UINT16)(FIELD_OFFSET(FSP_FSCTL_DIR_INFO, FileNameBuf) + wb.size() * sizeof(WCHAR));
@@ -743,19 +676,17 @@ static NTSTATUS wf_ReadDirectory(FSP_FILE_SYSTEM* FileSystem, PVOID FileContext0
 }
 // 删除
 // 真正删除
-// ，与官方 memfs 样例一致
 static NTSTATUS wf_CanDelete(FSP_FILE_SYSTEM*, PVOID, PWSTR FileName) {
     if (!g_svc_rw) { WFDBG("[fe] CanDelete denied (read-only)\n"); return STATUS_MEDIA_WRITE_PROTECTED; }
     std::string vp = wfspath_to_vpath(FileName);
     if (vp.empty()) return STATUS_OBJECT_NAME_INVALID;
-    // H8
     if (fe_is_locked()) return STATUS_ACCESS_DENIED;
     return (g_wv->getattr(g_wh, vp.c_str(), nullptr, nullptr, nullptr) == VDISK_OK)
         ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 // 已打开句柄
-// 不实现时落 NULL 槽位 →
+// 不实现时落 NULL 槽位 → WinFsp 返回 STATUS_INVALID_DEVICE_REQUEST(0xC0000010) → "函数不正确"。
 static NTSTATUS wf_GetSecurity(FSP_FILE_SYSTEM*, PVOID,
     PSECURITY_DESCRIPTOR SecurityDescriptor, SIZE_T* PSecurityDescriptorSize) {
     WFDBG("[fe] GetSecurity\n");
@@ -795,11 +726,7 @@ static NTSTATUS wf_SetVolumeLabel(FSP_FILE_SYSTEM*, PWSTR, FSP_FSCTL_VOLUME_INFO
     return STATUS_INVALID_DEVICE_REQUEST;   // 不支持改卷标
 }
 
-// M5 前台活动守护
 // 才刷新
-// 达 g_svc_idle 秒即上锁滑动
-// 取消/推迟本次锁
-// 前台访问同样能
 // 轮询间隔 1s
 void idle_watchdog_thread() {
     while (!g_ipc_stop.load()) {
@@ -809,14 +736,11 @@ void idle_watchdog_thread() {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         if (done) break;
-        // P2-2 休眠/待机/快速启
-        // 电源通知线程
         if (g_power_suspend_pending.exchange(false, std::memory_order_relaxed) ||
             g_power_resumed.exchange(false, std::memory_order_relaxed)) {
             {   // M6
                 std::lock_guard<std::mutex> lk(fe_vdisk_call_mutex());
                 if (g_wapi.lock && g_wh && g_ipc_unlocked.load()) {
-                    // 同源清密钥
                     if (g_wapi.purge_on_suspend) g_wapi.purge_on_suspend(g_wh);
                     else g_wapi.lock(g_wh);
                     g_ipc_unlocked = false;
@@ -829,9 +753,7 @@ void idle_watchdog_thread() {
         }
         if (!g_ipc_unlocked.load() || !g_wv || !g_wapi.lock) continue;
         if (g_svc_idle == 0) continue;   // IPC `idle 0` 可运行时关闭自
-        // 库可能
-        // 用 is_unlocked 查真实锁态
-        // 判「超
+        // 超时就断
         {   // M6
             std::lock_guard<std::mutex> lk(fe_vdisk_call_mutex());
             if (g_wh && g_wapi.is_unlocked && !g_wapi.is_unlocked(g_wh)) {
@@ -841,7 +763,6 @@ void idle_watchdog_thread() {
                 continue;
             }
         }
-        // M5+
         // 不算空闲，否
         uint64_t stamp = 0;
         {
@@ -851,15 +772,12 @@ void idle_watchdog_thread() {
         static uint64_t s_last_index_stamp = 0;   // watchdog 单线程
         const bool index_busy = (stamp != 0 && stamp != s_last_index_stamp);
         s_last_index_stamp = stamp;
-        // M6+M7
         std::lock_guard<std::mutex> lkf(fe_vdisk_call_mutex());
         std::lock_guard<std::mutex> lk(g_idle_mtx);   // 与 fe_note_if_fg 互斥
         if (!g_ipc_unlocked.load()) continue;
         const uint64_t now = wf_now_ms();
-        // M5+
-        // ① 索引版本戳
-        // ② 前台进程
-        // 两层
+        // 两层判活：① 索引版本戳，② 前台进程。
+        // 两层都不动才算库闲置
         if (getenv("FE_MOUNT_DEBUG")) {
             size_t nopen = 0;
             { std::lock_guard<std::mutex> lk(g_open_mtx); nopen = g_open_files.size(); }
@@ -883,7 +801,6 @@ void idle_watchdog_thread() {
             continue;
         }
         if (now - last < (uint64_t)g_svc_idle * 1000ull) continue;   // 窗口期内不到点
-        // M8
         int64_t sus = g_suspend_until_ms.load(std::memory_order_relaxed);
         if (sus > (int64_t)now) {
             g_last_fg_activity_ms.store(now, std::memory_order_relaxed);
@@ -921,23 +838,17 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
     } else {
         g_ipc_unlocked = false;   // 无密码
     }
-    // M2 读缓存
-    // Windows 挂载此前漏开
     // 64MB 上限
-    // 卡顿真因是窗口
+    // 卡顿真因是窗口枚举串行化 I/O（已由 fg_build_snapshot 无锁化修复），不靠放大缓存解决。
     if (g_wapi.set_read_cache) g_wapi.set_read_cache(g_wh, 64ull << 20, 8);   // 64MB 上限 / 预读 8 段
     g_ipc_v = g_wv; g_ipc_h = &g_wh; g_ipc_stop = false;
-    // M5 前台活动自动锁
     // 立刻
     if (g_svc_idle > 0 && g_wapi.set_idle_timeout) g_wapi.set_idle_timeout(g_wh, g_svc_idle);
     fg_init_session();   // 前台判定依赖
-    power_register();    // P2-2 休眠/待机/恢复通
+    power_register();    // 挂休眠/待机/恢复通知
     std::thread(ipc_server_thread).detach();
-    // 前台活动守护
-    // （含后台程序），不满
-    // 到点直接锁
+    // （含后台程序），不满足「仅前台访问续期」。这里独立起定时器按秒主动查前台活动时刻，
     // 无条件启动
-    // idle==0 时自动锁判定
     if (g_wapi.lock)
         g_watchdog_thread = std::thread(idle_watchdog_thread);   // 可 join
 
@@ -949,14 +860,11 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
     vol.VolumeSerialNumber = 0x20261005;
     vol.FileInfoTimeout = 1000; vol.CaseSensitiveSearch = 0; vol.CasePreservedNames = 1;
     // PostCleanupWhenModifiedOnly 必须
-    // 纯读取
     vol.UnicodeOnDisk = 1; vol.PersistentAcls = 1; vol.PostCleanupWhenModifiedOnly = 0;
     vol.PassQueryDirectoryPattern = 1; vol.FlushAndPurgeOnCleanup = 1; vol.UmFileContextIsUserContext2 = 1;
-    // 删除链路必需
-    // FspCleanupDelete 并执行删除。缺
+    // 删除链路必需：设了才会走 FspCleanupDelete
     vol.PostDispositionWhenNecessaryOnly = 1;
     if (!g_svc_rw) vol.ReadOnlyVolume = 1;
-    // FileSystemName 是属性页「文件系
     wcscpy_s(vol.FileSystemName, sizeof vol.FileSystemName / sizeof(WCHAR), L"FE-Vault");
     FSP_FILE_SYSTEM* fs = nullptr;
     // 显式转 PWSTR
@@ -966,8 +874,6 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
     std::wstring mount_w = utf8_to_wide(g_svc_mp);
     st = FspFileSystemSetMountPoint(fs, (PWSTR)mount_w.c_str());
     if (!NT_SUCCESS(st)) {
-        // P0-2 盘符冲突
-        // GUI 又关闭了 stderr 重定
         fprintf(stderr, "[fe] SetMountPoint(%s) failed 0x%08lX\n", g_svc_mp.c_str(), (unsigned long)st);
         if (st == STATUS_OBJECT_NAME_COLLISION || st == STATUS_ACCESS_DENIED ||
             st == STATUS_SHARING_VIOLATION) {
@@ -988,9 +894,7 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
     g_wsvc = Service;
     // 卸载
     g_ipc_eject_hook = []() { if (g_wsvc) FspServiceStop(g_wsvc); };
-    // P0-2 盘符稳定映射
-    // mount_point 只是单向记录
-    // 跨重启/换接口
+    // 跨重启/换接口后 GUI 显示与资源管理器可能不一致。此文件是「事实」的来源。
     {
         const char* la = getenv("LOCALAPPDATA");
         if (la) {
@@ -1002,7 +906,6 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
             for (char c : g_svc_vault) { hsh ^= (unsigned char)c; hsh *= 0x100000001b3ULL; }
             char nm[80]; snprintf(nm, sizeof nm, "vault_%016llx.txt", (unsigned long long)hsh);
             std::string path = sub + "\\" + nm;
-            // 防符号链接劫持
             FILE* fp = fe_open_write_nofollow(path, false);
             if (fp) {
                 fprintf(fp, "vault=%s\nmount=%s\nrw=%d\npid=%lu\n",
@@ -1010,7 +913,6 @@ static NTSTATUS wf_SvcStart(FSP_SERVICE* Service, ULONG, PWSTR*) {
                         (unsigned long)GetCurrentProcessId());
                 fclose(fp);
             }
-            // 挂载成功即登记
             // 即使 GUI 侧漏调 vaults add
             std::string reg_err;
             vaults_add(g_svc_vault, reg_err);
@@ -1025,9 +927,8 @@ static NTSTATUS wf_SvcStop(FSP_SERVICE* Service) {
     g_fg_stop = true;                              // 停前台快照线程
     if (g_fg_thread.joinable()) g_fg_thread.join();
     g_ipc_stop = true;
-    // 低危 B 组
     if (g_watchdog_thread.joinable()) g_watchdog_thread.join();
-    power_unregister();                            // P2-2
+    power_unregister();                            // 摘掉休眠/待机/恢复通知
     {   // M6
         std::lock_guard<std::mutex> lk(fe_vdisk_call_mutex());
         if (g_wv && g_wh) { g_wv->unmount(g_wh); g_wv->close(g_wh); g_wh = nullptr; }
@@ -1061,7 +962,6 @@ int fe_winmount_service() {
     g_wf_iface.SetVolumeLabel = wf_SetVolumeLabel;
     g_wf_iface.Rename = wf_Rename;   // 重命名 / 移动
     // 必须 FspServiceRun
-    // 不能换 FspServiceLoop它只建
     // 显式转 PWSTR
     FspServiceRun(const_cast<PWSTR>(L"FE-Mount"), wf_SvcStart, wf_SvcStop, nullptr);
     return 0;

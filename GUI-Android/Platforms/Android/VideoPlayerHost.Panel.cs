@@ -1,7 +1,7 @@
 // 「更多」面板
-// 行左侧线性图标 +
-// 面板本身半透明
-// 单文件播放没有
+// 每行左侧一个线性图标 + 文字 + 右侧开关
+// 面板本身半透明，底下压一层整屏暗色
+// 单文件播放没有下一首可跳，面板里不列播放列表
 using Android.Widget;
 using Microsoft.Maui.Storage;
 using AActivity = global::Android.App.Activity;
@@ -327,8 +327,8 @@ public static partial class VideoPlayerHost
 
     private static string TimerText(int minutes) => minutes <= 0 ? L10n.T("未设置") : L10n.F("{0} 分钟", minutes);
 
-    // 单文件播放没有
-    // 再开 Dialog 窗口带来层
+    // 循环切定时关闭的分钟数。
+    // 单文件播放没有下一首可跳，所以这里不另开 Dialog 窗口，整个「更多」面板就搭在播放页上面
     private static void CycleTimer(int gen)
     {
         int idx = Array.IndexOf(TimerValues, _timerMinutes);

@@ -1,6 +1,3 @@
-// 库内视频播放页
-// 视频主体不落盘
-// 只有同名外挂字
 using FileEncryptorMobile.Platforms.Android;
 using FileEncryptorMobile.Services;
 using Microsoft.Maui.ApplicationModel;
@@ -11,7 +8,6 @@ public sealed class VideoViewerPage : ContentPage
 {
     private static VideoViewerPage? s_current;
 
-    // _path 是虚拟明文路径
     private string _path;
     private string _title;
     private readonly string _tempDir;
@@ -21,7 +17,6 @@ public sealed class VideoViewerPage : ContentPage
     private List<VaultItem> _siblings = new();
     private int _sibIndex = -1;
     private bool _switching;
-    // 重进时字幕目录
     private readonly Func<Task>? _reexport;
     private bool _closed;
     private bool _tempCleaned;
@@ -31,7 +26,7 @@ public sealed class VideoViewerPage : ContentPage
     private bool _musicWasPlaying;   // 进入本页前音乐
     private bool _musicHandled;
     private bool _streamEntered;     // 本页是否已关掉
-    // 压缩档边导边播
+    // 压缩档边导边播，导出没完就能看
     private long _exported;          // Interlocked 读写
     private Task<bool>? _exportTask;
     private int _exportGen;          // 导出
@@ -70,7 +65,6 @@ public sealed class VideoViewerPage : ContentPage
     {
         try
         {
-            // 只有字幕落盘
             string? subDir = Path.GetDirectoryName(_path);
             if (subDir is not null && !Directory.Exists(subDir) && _reexport is not null)
             {
@@ -116,7 +110,6 @@ public sealed class VideoViewerPage : ContentPage
     private async Task OpenCoreAsync(global::Android.App.Activity act)
     {
         MainApplication.LogNote("video-pre", "enter");
-        // 视频统一边导边
         // 顺序导出临时明
         string playPath = _path;
         global::Android.Media.MediaDataSource? stream = null;
@@ -131,7 +124,6 @@ public sealed class VideoViewerPage : ContentPage
         MainApplication.LogNote("video-pre", $"total={total}");
         if (total <= 0)
         {
-            // 大小未知退回
             MainApplication.LogNote("video-pre", "gate");
             _exportGen++;
             gate = Task.Run(() => ExportPlainToFile(playPath, _exportGen));
@@ -187,7 +179,6 @@ public sealed class VideoViewerPage : ContentPage
                 }
                 catch (Exception ex)
                 {
-                    // 导出目标缺失
                     MainApplication.LogCaught("video-grow-open", ex);
                     _exportGen++;                    // 作废
                     stream = new VaultMediaDataSource(_vault, _rel);
@@ -278,8 +269,7 @@ public sealed class VideoViewerPage : ContentPage
         catch (Exception ex) { MainApplication.LogCaught("video-subtitle-switch", ex); }
     }
 
-    // 压缩档后台流式
-    // gen 为导出
+    // gen 为导出代号
     // 尾部预填
     private void PrefillTail(string tailPath, long tailLen, long total)
     {
@@ -340,7 +330,7 @@ public sealed class VideoViewerPage : ContentPage
         }
     }
 
-    // 可读提示替代闪
+    // 失败用可读弹窗说清楚，别只闪一下
     private void ShowFailure(string text)
     {
         if (_failed) return;
@@ -371,7 +361,6 @@ public sealed class VideoViewerPage : ContentPage
         }
     }
 
-    // 返回键 / 顶部返回
     public async Task ExitWithUiAsync()
     {
         if (_closed) return;
@@ -403,7 +392,6 @@ public sealed class VideoViewerPage : ContentPage
 
     private void ClosePlayer()
     {
-        // 关闭或锁库路径
         MainActivity.ExitPictureInPicture();
         // 顺序固定
         VideoPlayerHost.Close();
@@ -420,7 +408,6 @@ public sealed class VideoViewerPage : ContentPage
         catch (Exception ex) { MainApplication.LogCaught("video-stream-leave", ex); }
     }
 
-    // 离开页面才清
     private void CleanupTemp()
     {
         if (_tempCleaned) return;
@@ -440,11 +427,9 @@ public sealed class VideoViewerPage : ContentPage
 
     private void OnPlaybackEnded()
     {
-        // 结束态不清理字
         MainApplication.LogD(MainApplication.TagVideo, L10n.T("playback: ended (保留字幕明文)"));
     }
 
-    // 退出页面时恢复
     private void RestoreMusic()
     {
         if (_musicHandled) return;

@@ -1,6 +1,6 @@
 /*
  * libvdisk — 加密盘动态链接库对外契约（C ABI，二进制稳定）
- * 对应设计文档 The Next Release/加密盘方案.md §5.2。
+ * 对外导出的虚拟盘接口，Windows 下编译成 DLL，POSIX 下编译成 .so。
  * 库由 FE-Mounter 进程加载，句柄在 holder 进程内持有；GUI/CLI 经受限 IPC 驱动。
  */
 #ifndef VDISK_H
@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-/* 导出控制：仅 vdisk_* 对外可见（§5.1 符号最小化）。构建 DLL 时定义 VDISK_BUILD。 */
+/* 导出控制：仅 vdisk_* 对外可见（符号最小化）。构建 DLL 时定义 VDISK_BUILD。 */
 #ifndef VDISK_API
 #  ifdef VDISK_BUILD
 #    ifdef _WIN32
@@ -82,7 +82,7 @@ VDISK_API VDiskStatus vdisk_init_ex(const char* library_dir, int mode, int compr
 VDISK_API VDiskHandle* vdisk_open(const char* library_dir);   /* 打开库（不解锁） */
 VDISK_API void         vdisk_close(VDiskHandle*);
 
-/* 解锁 / 锁定（§4.1 密钥生命周期） */
+/* 解锁 / 锁定（密钥生命周期） */
 VDISK_API VDiskStatus vdisk_unlock(VDiskHandle*, const char* passphrase, int use_recovery);
 
 /*
@@ -100,7 +100,7 @@ VDISK_API void        vdisk_purge_on_suspend(VDiskHandle*);    /* 睡眠/待机�
 typedef void (*VDiskProgressFn)(uint64_t done, uint64_t total, void* user);
 typedef int (*VDiskCancelFn)(void* user);
 
-/* 索引（§3 / §5） */
+/* 索引 */
 VDISK_API VDiskStatus vdisk_reindex(VDiskHandle*, const char* root);
 /* 带进度/取消的重建索引：progress 收 (已扫 .ptd 文件数, 目标总数)，可为 NULL；
  * cancel 非 NULL 时每处理一项探询一次，命中返回 VDISK_E_CANCELLED（已重建部分照常落盘生效）。
@@ -135,7 +135,7 @@ VDISK_API VDiskStatus vdisk_readdir(VDiskHandle*, const char* vpath,
 VDISK_API VDiskStatus vdisk_getattr(VDiskHandle*, const char* vpath,
                                     uint64_t* out_size, uint64_t* out_mtime, uint8_t* out_is_dir);
 
-/* 读（§1 随机块读，非压缩块 O(1)）。out 由调用方分配，容量 = *len；回填实际读到的字节数。 */
+/* 读（随机块读，非压缩块 O(1)）。out 由调用方分配，容量 = *len；回填实际读到的字节数。 */
 VDISK_API VDiskStatus vdisk_read_file(VDiskHandle*, const char* vpath,
                                       uint64_t offset, uint8_t* out, uint64_t* len);
 
@@ -213,7 +213,7 @@ VDISK_API VDiskStatus vdisk_check_library_ex(VDiskHandle*, VDiskCheckResult* out
 /* 错误串（GUI 报错文案） */
 VDISK_API const char* vdisk_strerror(VDiskStatus);
 
-/* ---- M4 恢复密钥（§4.4）---- */
+/* ---- 恢复密钥 ---- */
 /* 生成 48 位十进制恢复密钥（调用方须提供 ≥49 字节缓冲）。 */
 VDISK_API VDiskStatus vdisk_recovery_gen(char* out_code, uint64_t code_cap);
 /* 建立/重建保险文件 .fevault（存主密码副本；已有则覆盖）。 */

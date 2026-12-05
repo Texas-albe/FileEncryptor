@@ -24,15 +24,15 @@ public class MainApplication : MauiApplication
 
 	public override void OnCreate()
 	{
-		// 放在 base
 		LogI(TagCore, "startup: Application.OnCreate begin");
-		base.OnCreate();
-		LogI(TagCore, "startup: Application.OnCreate end (MauiApp built)");
+		// 先装钩子 base 里就要建 App 晚了抓不到
 		InstallCrashLog();
 		LogI(TagCore, "startup: crash handlers installed");
+		base.OnCreate();
+		LogI(TagCore, "startup: Application.OnCreate end (MauiApp built)");
 	}
 
-	// Java 侧与托管侧未处
+	// Java 侧与托管侧未处理的异常都接
 	static void InstallCrashLog()
 	{
 		AndroidEnvironment.UnhandledExceptionRaiser += (s, e) => LogCaught("java", e.Exception);
@@ -44,7 +44,7 @@ public class MainApplication : MauiApplication
 	internal const string TagMusic = "FE-Music";
 	internal const string TagVideo = "FE-Video";
 
-	// 正常流程 Info / 可疑 Warn / 异
+	// 正常流程 Info / 可疑 Warn / 异常 Error
 	internal static void LogI(string tag, string message) => Emit(Android.Util.LogPriority.Info, tag, message);
 
 	// 诊断开关
@@ -77,6 +77,23 @@ public class MainApplication : MauiApplication
 			$"{kind}: {ex.GetType().Name}: {ex.Message}");
 	}
 
+	// 流水 密码别记
+	internal static void LogRun(string tag, string detail = "")
+	{
+		try
+		{
+			lock (s_logLock)
+			{
+				string path = Path.Combine(CrashLogPath(), "runtime.log");
+				if (File.Exists(path) && new FileInfo(path).Length > MaxLogBytes)
+					File.Move(path, path + ".1", true);
+				File.AppendAllText(path,
+					$"[{DateTime.Now:HH:mm:ss}] {tag} {Sanitize(detail ?? "")}\n");
+			}
+		}
+		catch { }
+	}
+
 	// 非异常但需要留
 	internal static void LogNote(string kind, string message)
 	{
@@ -105,7 +122,7 @@ public class MainApplication : MauiApplication
 				File.AppendAllText(path,
 					$"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {kind}: {Sanitize(text)}\n\n");
 				// 外部镜像
-				string? ext = Platform.AppContext.GetExternalFilesDir(null)?.AbsolutePath;
+				string? ext = Android.App.Application.Context.GetExternalFilesDir(null)?.AbsolutePath;
 				if (ext is not null)
 				{
 					string extPath = Path.Combine(ext, "fe_diag.log");
@@ -119,7 +136,8 @@ public class MainApplication : MauiApplication
 		catch { /* 日志失败不递归 */ }
 	}
 
-	static string CrashLogPath() => Platform.AppContext.FilesDir?.AbsolutePath ?? "";
+	// 原生 Context 先于 MauiApp 可用 启动期崩溃也能落盘
+	static string CrashLogPath() => Android.App.Application.Context.FilesDir?.AbsolutePath ?? "";
 
 	// 脱敏
 	static string Sanitize(string s)

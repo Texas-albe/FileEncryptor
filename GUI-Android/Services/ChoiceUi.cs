@@ -1,5 +1,4 @@
 ﻿// 页内自绘单选
-// 选中态只切换 Style
 using FileEncryptorMobile.Services;
 namespace FileEncryptorMobile.Services;
 

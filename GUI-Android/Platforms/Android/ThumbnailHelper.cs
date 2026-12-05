@@ -1,5 +1,4 @@
-// 列表缩略图
-// 只在缓存缺失
+// 列表缩略图。只在缓存缺失时才去解码
 using Android.Graphics;
 using Android.Media;
 using IOPath = System.IO.Path;
@@ -46,7 +45,7 @@ public static class ThumbnailHelper
     private static string Ext(string name) => IOPath.GetExtension(name) ?? "";
 
     // 输出格式
-    // 。这些格式改存
+    // 输出格式：webp/jpeg/png 都能存，这些格式改存成 webp 省空间
     private static Bitmap.CompressFormat PickFormat(string name)
     {
         string e = Ext(name).ToLowerInvariant();
@@ -95,7 +94,7 @@ public static class ThumbnailHelper
                 try { File.Delete(cache); } catch { }
             }
             if (item.Size == 0) return null;
-            // 视频头尾稀疏读
+            // 视频走头尾稀疏读，不整包解密
             if (IsVideo(item.Name)) return BuildVideo(vault, item, cache);
             if (item.Size > (ulong)MaxImageBytes) return null;
 
@@ -125,7 +124,7 @@ public static class ThumbnailHelper
         catch { return null; }
     }
 
-    // 视频头尾稀疏读
+    // 视频头尾稀疏读，截几帧就够
     private static string? BuildVideo(VaultService vault, VaultItem item, string cache)
     {
         ulong size = item.Size;
@@ -240,7 +239,7 @@ public static class ThumbnailHelper
                     return null;
                 }
                 Directory.CreateDirectory(dir);
-                // 列表缩略图照旧
+                // 列表缩略图照旧逻辑重新生成一张
                 using (var tb = DecodeSmooth(tmp, 360))
                     if (tb is not null) SaveThumb(tb, item);
                 // Move 而非 Copy
@@ -336,7 +335,7 @@ public static class ThumbnailHelper
             if (w <= 0 || h <= 0) return false;
             int[] px = new int[w * h];
             bmp.GetPixels(px, 0, w, 0, 0, w, h);
-            // 任意非近黑像素
+            // 任意一个非近黑像素就算有内容
             foreach (int c in px)
             {
                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
@@ -386,7 +385,7 @@ public static class ThumbnailHelper
         return BitmapFactory.DecodeFile(path, opt);
     }
 
-    // 解码位图预算
+    // 解码位图预算上限，中低端机直接 OOM
     // 中低端机直接 OOM
     private const long MaxDecodePixels = 12L * 1024 * 1024;   // 约 32MB
 
@@ -437,8 +436,7 @@ public static class ThumbnailHelper
         int nh = Math.Max(1, (int)Math.Round(h * s));
         Bitmap? dst = Bitmap.CreateScaledBitmap(src, nw, nh, true);
         if (dst is null) return Bitmap.CreateBitmap(src);
-        // 同尺寸
-        // 交给调用方双重
+        // 尺寸没变的话缩放返回的还是原图，得自己复制一份
         if (dst.Handle == src.Handle) return Bitmap.CreateBitmap(src);
         return dst;
     }

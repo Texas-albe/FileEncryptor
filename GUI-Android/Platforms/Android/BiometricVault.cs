@@ -20,7 +20,7 @@ public static class BiometricVault
     public static bool HasCredential(string vaultDir)
         => !string.IsNullOrEmpty(vaultDir) && File.Exists(Path.Combine(vaultDir, FileName));
 
-    // 设备是否支持
+    // 设备是否支持生物识别
     public static bool IsAvailable()
     {
         if (Build.VERSION.SdkInt < BuildVersionCodes.P) return false;

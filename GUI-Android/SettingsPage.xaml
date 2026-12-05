@@ -25,7 +25,8 @@
                         <Label Text="{local:Zh 切换后立即生效并重新锁定加密库。默认跟随系统。}"
                                Style="{StaticResource Caption}" />
                     </VerticalStackLayout>
-                    <Picker x:Name="PkLang" Grid.Column="1" WidthRequest="150"
+                    <Picker x:Name="PkLang" Grid.Column="1"
+                            MinimumWidthRequest="120" MaximumWidthRequest="180"
                             VerticalOptions="Center" SelectedIndexChanged="OnLangChanged" />
                 </Grid>
             </Border>
@@ -51,7 +52,8 @@
                             <Label Text="{local:Zh 无操作超过设定时长即锁定；切后台始终立即锁定。}"
                                    Style="{StaticResource Caption}" />
                         </VerticalStackLayout>
-                        <Picker x:Name="PkIdleMinutes" Grid.Column="1" WidthRequest="108"
+                        <Picker x:Name="PkIdleMinutes" Grid.Column="1"
+                                MinimumWidthRequest="92" MaximumWidthRequest="140"
                                 VerticalOptions="Center"
                                 SelectedIndexChanged="OnIdleMinutesChanged">
                             <Picker.ItemsSource>
@@ -93,6 +95,17 @@
                 </VerticalStackLayout>
             </Border>
 
+            <Label Text="{local:Zh 成就}" Style="{StaticResource SectionTitle}" Margin="0,4,0,0" />
+            <Border Style="{StaticResource Card}">
+                <VerticalStackLayout Spacing="{StaticResource SpaceMd}">
+                    <Label Text="{local:Zh 完成日常操作解锁成就，进度保存在本机。}"
+                           Style="{StaticResource Caption}" />
+                    <Label x:Name="LblAchProgress" Style="{StaticResource Caption}" />
+                    <Button x:Name="BtnAchievements" Text="{local:Zh 查看成就}"
+                            Style="{StaticResource SecondaryButton}" Clicked="OnAchievements" />
+                </VerticalStackLayout>
+            </Border>
+
             <Label Text="{local:Zh 高危}" Style="{StaticResource SectionTitle}"
                    TextColor="{AppThemeBinding Light={StaticResource DangerLight}, Dark={StaticResource DangerDark}}"
                    Margin="0,4,0,0" />
@@ -123,11 +136,13 @@
                            Style="{StaticResource Caption}" />
                     <Label Text="{local:Zh © 瑶璎珞。软件按现状提供，作者不对数据丢失承担责任。请务必另行保存恢复密钥。}"
                            Style="{StaticResource Caption}" />
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="{StaticResource SpaceLg}" Margin="0,6,0,0">
-                        <Button Grid.Column="0" x:Name="BtnCheckUpdate" Text="{local:Zh 检查更新}"
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" RowSpacing="{StaticResource SpaceMd}" ColumnSpacing="{StaticResource SpaceLg}" Margin="0,6,0,0">
+                        <Button Grid.Column="0" Grid.Row="0" x:Name="BtnCheckUpdate" Text="{local:Zh 检查更新}"
                                 Style="{StaticResource SecondaryButton}" Clicked="OnCheckUpdate" />
-                        <Button Grid.Column="1" x:Name="BtnCredits" Text="{local:Zh 鸣谢}"
+                        <Button Grid.Column="1" Grid.Row="0" x:Name="BtnCredits" Text="{local:Zh 鸣谢}"
                                 Style="{StaticResource SecondaryButton}" Clicked="OnCredits" />
+                        <Button Grid.Column="0" Grid.Row="1" Text="{local:Zh 新手教程}"
+                                Style="{StaticResource SecondaryButton}" Clicked="OnTutorial" />
                     </Grid>
                 </VerticalStackLayout>
             </Border>

@@ -20,13 +20,12 @@ public class TaskRecord
     [JsonPropertyName("cancelled")] public bool Cancelled { get; set; }
     [JsonPropertyName("error")] public string Error { get; set; } = "";
     [JsonPropertyName("status")] public string Status { get; set; } = "";
-    // 完整参数快照
+    // 完整参数快照，用于任务还原
     [JsonPropertyName("sourceIndex")] public int SourceIndex { get; set; }
     [JsonPropertyName("force")] public bool Force { get; set; }
     [JsonPropertyName("sha256")] public bool Sha256 { get; set; }
     [JsonPropertyName("compress")] public bool Compress { get; set; }
     [JsonPropertyName("compressionLevel")] public int CompressionLevel { get; set; }
-    // 非对称模式
     [JsonPropertyName("fileCipher")] public string FileCipher { get; set; } = "";
     [JsonPropertyName("keyfile")] public string Keyfile { get; set; } = "";
     [JsonPropertyName("recipient")] public string Recipient { get; set; } = "";
@@ -42,8 +41,6 @@ public class TaskRecord
     // 打包
     [JsonPropertyName("pack")] public bool Pack { get; set; }
     [JsonPropertyName("intoVault")] public string IntoVault { get; set; } = "";
-    // M18
-    // 读取侧据此提示
     [JsonPropertyName("pathsStripped")] public bool PathsStripped { get; set; }
     // path_ct: encrypted full-path payload (DPAPI on Windows)
     [JsonPropertyName("pathCt")] public string PathCt { get; set; } = "";

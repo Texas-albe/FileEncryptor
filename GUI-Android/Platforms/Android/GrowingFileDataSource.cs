@@ -65,7 +65,7 @@ public sealed class GrowingFileDataSource : MediaDataSource, IAbortableStream
         }
     }
 
-    // 阻塞到导出覆盖
+    // 阻塞到导出覆盖完这段位置
     private int WaitRead(long position, byte[] buffer, int offset, int size)
     {
         if (_tailFs is not null && position >= _total - _tailLen)

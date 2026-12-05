@@ -11,7 +11,7 @@ namespace FileEncryptorMobile.Platforms.Android;
 
 public static class VaultStorageHelper
 {
-    // 用户自选目录持
+    // 用户自选目录持久化，默认走外部 Documents
     // 默认走外部 Documents
     public const string VaultDirKey = "vault_dir";
     public const int PickDirRequestCode = 7301;
@@ -26,7 +26,7 @@ public static class VaultStorageHelper
     // 文件加密页
     private static TaskCompletionSource<string?>? s_cryptoDirTcs;
 
-    // 启动 SAF 目录选择
+    // 启动 SAF 目录选择器
     public static Task<string?> PickDirectoryAsync(Activity act)
     {
         s_cryptoDirTcs?.TrySetCanceled();   // 上一次未决先作
@@ -98,7 +98,7 @@ public static class VaultStorageHelper
     public static bool HasAllFilesAccess()
     {
         if (Build.VERSION.SdkInt < BuildVersionCodes.R) return HasLegacyWrite();
-#pragma warning disable CA1416 // 仅在 Android 30+ 支持，调用点
+#pragma warning disable CA1416 // 仅在 Android 30+ 支持，上面已经判过版本
         return global::Android.OS.Environment.IsExternalStorageManager;
 #pragma warning restore CA1416
     }
@@ -133,7 +133,7 @@ public static class VaultStorageHelper
                     return;
                 }
                 catch (ActivityNotFoundException) { }
-#pragma warning disable CA1416 // 仅在 Android 30+ 支持，调用点
+#pragma warning disable CA1416 // 仅在 Android 30+ 支持，上面已经判过版本
                 var intent = new Intent(Settings.ActionManageAllFilesAccessPermission, uri);
 #pragma warning restore CA1416
                 intent.AddFlags(ActivityFlags.NewTask);
@@ -156,7 +156,7 @@ public static class VaultStorageHelper
     }
 
     // 将 SAF 返回
-    // 仅支持主存储卷
+    // 仅支持主存储卷，别的盘给 null
     public static string? ResolveTreePath(global::Android.Net.Uri? treeUri)
     {
         try
@@ -204,7 +204,7 @@ public static class VaultStorageHelper
         while (stack.Count > 0)
         {
             string dir = stack.Pop();
-            // 导出目录可能
+            // 导出目录可能和库目录重叠，跳过
             if (dir.Equals(exportDir, StringComparison.Ordinal)
                 || dir.StartsWith(exportPrefix, StringComparison.Ordinal)) continue;
             try { result.AddRange(Directory.GetFiles(dir)); }
@@ -222,7 +222,7 @@ public static class VaultStorageHelper
         return result;
     }
 
-    // 自底向上删空目
+    // 自底向上删空目录
     public static void PruneEmptyDirs(string root)
     {
         try

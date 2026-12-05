@@ -14,12 +14,12 @@ public partial class FavoritesPage : ContentPage
         _vault = vault;
         _onPick = onPick;
         VaultService.SessionLocked += OnSessionLocked;
+        DialogPageChrome.ApplyCard(this, modal: false);
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        // 部分 ROM push 无系统过渡
         UiFx.AppearFade(this, dy: 0, ms: 240);
         VaultService.SessionLocked -= OnSessionLocked;
         VaultService.SessionLocked += OnSessionLocked;

@@ -16,7 +16,6 @@ public static class Secret
         return buf;   // 末字节保持 0
     }
 
-    // ZeroMemory 不会
     public static void Wipe(byte[]? b)
     {
         if (b is not null && b.Length > 0) CryptographicOperations.ZeroMemory(b);

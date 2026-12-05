@@ -1,9 +1,9 @@
 <Project Sdk="WixToolset.Sdk/4.0.5">
   <PropertyGroup>
     <!-- 版本唯一来源：Product.wxs 通过 $(var.Version) 消费，MSI 版本与输出文件名一起变 -->
-    <GuiVersion>3.2.0</GuiVersion>
+    <GuiVersion>3.3.0</GuiVersion>
     <!-- CLI 产物名由 CMake project(VERSION) 拼出，只支持数值版（无 -alpha.N），故独立定义 -->
-    <CliVersion>3.2.0</CliVersion>
+    <CliVersion>3.3.0</CliVersion>
     <OutputType>Package</OutputType>
     <OutputName>FileEncryptorGUI-$(GuiVersion)-Qt-Windows</OutputName>
     <Platform>x64</Platform>
@@ -57,6 +57,22 @@
     <!-- Updater 独立工程（build_updater.ps1 已废弃），构建后供 Stage 阶段拷贝 -->
     <Exec Command="&quot;$(BuildHelper)&quot; &quot;$(VcVarsBat)&quot; &quot;$(CMakeExe)&quot; &quot;$(MSBuildThisFileDirectory)..\..\Updater\out\build\x64-Release&quot; $(Configuration)"
           Condition="Exists('$(MSBuildThisFileDirectory)..\..\Updater\out\build\x64-Release\CMakeCache.txt')" />
+  </Target>
+
+  <ItemGroup>
+    <AchievementResFiles Include="$(MSBuildThisFileDirectory)..\..\shared\achievements\**\*" />
+    <MusicResFiles Include="$(MSBuildThisFileDirectory)..\..\GUI-Qt\Musics\**\*" />
+  </ItemGroup>
+  <Target Name="StageResBeforeBuild" BeforeTargets="StageQtFilesBeforeBuild">
+    <Copy SourceFiles="@(AchievementResFiles)"
+          DestinationFiles="@(AchievementResFiles->'$(QtStageDir)achievements\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)..\..\shared\pack.json"
+          DestinationFiles="$(QtStageDir)pack.json"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(MusicResFiles)"
+          DestinationFiles="@(MusicResFiles->'$(QtStageDir)Musics\%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
   </Target>
 
   <!-- 构建 MSI 前把 Qt GUI 与 Updater 拷进暂存目录，供 Product.wxs 引用 -->

@@ -1,9 +1,10 @@
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
+using FileEncryptor.Achievements;
 
 namespace FileEncryptorMobile.Services;
 
-// 通知卡 又他妈来一遍
+// 成就解锁的提示卡
 public sealed class AchievementToastView : ContentView
 {
     private const int CardW = 288;
@@ -16,55 +17,50 @@ public sealed class AchievementToastView : ContentView
     {
         var disp = def.Display;
         WidthRequest = CardW;
-        HeightRequest = 72; // 目测60就够 多了浪费
         InputTransparent = true;
 
-        var icon = new Label
+        var iconId = disp?.Icon ?? "";
+        var iconSource = AchievementAssets.Icon(iconId);
+        // MC 金：成就面板跟提示卡通用，提到资源里去
+        var gold = Color.FromArgb("#E0C878");
+        View icon = iconSource is null
+            ? new Label { Text = "\u25C6", FontSize = 24, TextColor = gold,
+                HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center }
+            : new Image
+            {
+                Source = iconSource,
+                // 图标是 32x32 的预放大件，固定原尺寸摆进去，别让布局再缩一次。
+                // 缩了像素颗粒就乱了，MC 方块得一块一块的。
+                WidthRequest = 32, HeightRequest = 32,
+                Aspect = Aspect.AspectFit
+            };
+        var iconBox = new Border
         {
-            Text = IconFor(disp?.Icon ?? ""),
-            FontSize = 24,
-            TextColor = Color.FromArgb("#E0C878"),
-            WidthRequest = 44,
-            HeightRequest = 44,
-            HorizontalTextAlignment = TextAlignment.Center,
-            VerticalTextAlignment = TextAlignment.Center,
-            BackgroundColor = Color.FromArgb("#12FFFFFF")
+            WidthRequest = 44, HeightRequest = 44,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+            BackgroundColor = Color.FromArgb("#12FFFFFF"), Padding = 4, Content = icon
         };
 
-        var bar = new Rectangle
-        {
-            WidthRequest = 3,
-            Margin = new Thickness(0, 6, 12, 6),
-            VerticalOptions = LayoutOptions.Fill,
-            Fill = FrameBrush(disp?.Frame ?? "task")
-        };
-
-        var badge = new Label { Text = "成就已解锁", FontSize = 11, TextColor = Color.FromArgb("#9A9A9A") };
+        var badge = new Label { Text = "成就已达成!", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = gold };
         var title = new Label
         {
             Text = disp?.Title.Of(lang) ?? def.Id,
             FontSize = 14, TextColor = Colors.White, LineBreakMode = LineBreakMode.TailTruncation
         };
-        var desc = new Label
-        {
-            Text = disp?.Description.Of(lang) ?? "",
-            FontSize = 12, TextColor = Color.FromArgb("#B5B5B5"), MaxLines = 2
-        };
         var texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
         texts.Children.Add(badge);
         texts.Children.Add(title);
-        texts.Children.Add(desc);
 
-        var row = new HorizontalStackLayout { Spacing = 12, Padding = new Thickness(14, 10, 12, 10) };
-        row.Children.Add(icon);
-        row.Children.Add(bar);
+        var row = new HorizontalStackLayout { Spacing = 10, Padding = new Thickness(14, 10, 12, 10) };
+        row.Children.Add(iconBox);
         row.Children.Add(texts);
 
         Content = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = 10 },
+            StrokeShape = new RoundRectangle { CornerRadius = 16 },
             BackgroundColor = Color.FromArgb("#E8141418"),
-            Stroke = Color.FromArgb("#2AFFFFFF"),
+            // 描边跟着节日走：国庆周是红，平时是品牌紫蓝
+            Stroke = NationalDayTheme.AccentBar,
             StrokeThickness = 1,
             Content = row
         };
@@ -73,32 +69,15 @@ public sealed class AchievementToastView : ContentView
         Opacity = 0;
     }
 
-    // 三种颜色 鬼知道哪抄的
-    private static Brush FrameBrush(string frame)
+    public void Play()
     {
-        var c = frame switch
-        {
-            "goal" => "#80C860",
-            "challenge" => "#B878D0",
-            _ => "#68A8C8"
-        };
-        return new SolidColorBrush(Color.FromArgb(c));
+        AchievementAssets.PlayUnlock();
+        _ = Run();
     }
-
-    private static string IconFor(string name) => name switch
-    {
-        "lock" or "unlock" => "\u25A3",
-        "drive" => "\u25A4",
-        "vault" => "\u25C6",
-        _ => "\u25C6"
-    };
-
-    public void Play() => _ = Run();
 
     private async Task Run()
     {
         await this.FadeTo(1, 200);
-        // 滑入过冲回弹 妈的调了八百遍
         await this.TranslateTo(0, 0, 360, Easing.CubicOut);
         await this.TranslateTo(-14, 0, 103);
         await this.TranslateTo(4, 0, 72);
@@ -106,7 +85,6 @@ public sealed class AchievementToastView : ContentView
         try { await Task.Delay(HoldMs, _cts.Token); }
         catch (TaskCanceledException) { return; }
         await this.TranslateTo(CardW + 44, 0, 420, Easing.CubicIn);
-        // 淡入 慢一点
         await this.FadeTo(0, 300);
         Expired?.Invoke(this);
     }

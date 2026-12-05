@@ -4,6 +4,7 @@ using Android.App;
 using Android.Content;
 using FileEncryptorMobile.Platforms.Android;
 using FileEncryptorMobile.Services;
+using FileEncryptor.Achievements;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Storage;
@@ -18,11 +19,10 @@ public partial class VaultPage : ContentPage
     private string? _loadedPath;    // 最近一次 LoadDir
     private int _navDir;              // 目录切换动画方
     private int _rangeAnchor = -1;    // 上一次左滑行号
-    // 恢复密钥
+    // 恢复密钥管理用的偏好键
     private const string RecoveryKey = "vault_recovery_code";
     // 权限浮层
     private const string PermDismissedKey = "perm_overlay_dismissed";
-    // 上次浏览目录
     private static readonly object s_noteGate = new();
     private static long s_lastNoteMs;
     private bool _permDismissed;
@@ -38,11 +38,10 @@ public partial class VaultPage : ContentPage
     private readonly Dictionary<string, int> _thumbTries = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _thumbGate = new(2);
     // 画廊优先
-    // 缩略图
+    // 缩略图后台补图
     private bool _thumbsPaused;
     private const int InitialThumbWindow = 16;   // 进目录先生成
     private const int ThumbLookahead = 24;        // 滚动时额外
-    // 空闲续期计时器
     private IDispatcherTimer? _keepAlive;
 
     // 多选
@@ -74,7 +73,6 @@ public partial class VaultPage : ContentPage
     private static readonly string[] SortNames =
         { L10n.T("名称 ↑"), L10n.T("名称 ↓"), L10n.T("大小 ↑"), L10n.T("大小 ↓"), L10n.T("修改时间 ↓"), L10n.T("修改时间 ↑"), L10n.T("类型") };
 
-    // 会话口令随库锁
     static VaultPage() => VaultService.SessionLocked += () =>
     {
         Secret.Wipe(s_passphrase);
@@ -93,20 +91,18 @@ public partial class VaultPage : ContentPage
                 SetupCompressHint.Text = CryptoPage.CompressHintText(i);
             });
         SetupCompressHint.Text = CryptoPage.CompressHintText(0);
-        // 权限横幅占据顶
-        // 横幅
+        // 权限横幅占据顶部一行，跟浮层不是一回事
         _permDismissed = Preferences.Default.Get(PermDismissedKey, false);
         UpdatePermBanner();
     }
 
-    // native 加载后才敢查算
     private void LoadSetupAlgos()
     {
         if (_setupAlgosLoaded) return;
         try
         {
             FileCryptoService.VerifyAbi();
-            // 全量列出并标注
+            // 全量列出并标出哪些能用
             var list = FileCryptoService.Modes().ToList();
             _setupAlgos = list;
             _setupAlgoIndex = list.FindIndex(m => m.Available);
@@ -117,7 +113,7 @@ public partial class VaultPage : ContentPage
         catch { /* 建库页稍后重试 */ }
     }
 
-    // 页面分离时退订
+    // 页面分离时退订，免得回调打在没人要的页面上
     protected override void OnHandlerChanged()
     {
         base.OnHandlerChanged();
@@ -132,7 +128,6 @@ public partial class VaultPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        // 整页纯淡入
         // 操作
         // 位移残留
         UiFx.AppearFade(this, dy: 0, ms: 220);
@@ -141,7 +136,6 @@ public partial class VaultPage : ContentPage
         _permDismissed = Preferences.Default.Get(PermDismissedKey, false);
         if (_vaultDir.Length == 0)
         {
-            // 默认库目录
             _vaultDir = VaultStorageHelper.CurrentVaultDir();
             try { VaultService.VerifyAbi(); }
             catch (Exception ex) { ShowError(L10n.T("native 库加载异常"), ex.Message); }
@@ -149,7 +143,6 @@ public partial class VaultPage : ContentPage
         LoadSetupAlgos();
         DirLabel.Text = L10n.F("库目录：{0}", _vaultDir);
         UpdatePermBanner();
-        // SAF 选择进行
         if (VaultStorageHelper.PickInProgress)
         {
             VaultStorageHelper.DirectoryPicked -= OnDirPicked;
@@ -157,7 +150,7 @@ public partial class VaultPage : ContentPage
         }
         RefreshState();
         ResumeThumbs();   // 从画廊返回
-        // 页面可见期间每
+        // 页面可见期间每分钟记一次活跃
         _keepAlive = Dispatcher.CreateTimer();
         _keepAlive.Interval = TimeSpan.FromSeconds(60);
         _keepAlive.Tick += (_, _) => NoteActivity();
@@ -166,39 +159,38 @@ public partial class VaultPage : ContentPage
 
     protected override void OnDisappearing()
     {
-        // 锁库
-        // 栈顶拍照
-        // 但页面若确实离
+        // 页面切走才锁库：栈顶拍照时这页只是被盖住，锁了库用户回来就得重新输密码。
+        // 但页面若确实离开（不是被盖住），这页才算真走
         VaultService.InvalidatePendingUnlock();
         _keepAlive?.Stop();
         _keepAlive = null;
         CloseProps();   // 页面切走时停掉
         if (_pwdTcs is not null) ClosePwd(null);
+        if (Sheet.IsOpen) Sheet.Cancel();
         UiFx.Hide(VaultSettingsOverlay);
+        UiFx.Hide(RenameOverlay);
+        UiFx.Hide(NewFolderOverlay);
         base.OnDisappearing();
     }
 
     // 返回键能力
-    // 不覆写 OnBackButtonPressed覆
-    // 全局「先回主页
-    // 当前是否处于浏
+    // 不覆写 OnBackButtonPressed，走全局「先回主页」
     public bool IsBrowsing => BrowseView.IsVisible;
 
-    // 库内子目录返回
     public bool HandleBackInVault()
     {
         if (!BrowseView.IsVisible) return false;   // 未解锁 / 未建库
         if (PwdOverlay.IsVisible) { ClosePwd(null); return true; }
         if (PropsOverlay.IsVisible) { CloseProps(); return true; }
-        if (Sheet.IsOpen) { Sheet.Cancel(); return true; }
+        if (Sheet.IsOpen) { Sheet.Cancel(); _suppressTap = false; return true; }
         if (VaultSettingsOverlay.IsVisible) { UiFx.Hide(VaultSettingsOverlay); return true; }
         if (RenameOverlay.IsVisible) { UiFx.Hide(RenameOverlay); return true; }
+        if (NewFolderOverlay.IsVisible) { UiFx.Hide(NewFolderOverlay); return true; }
         if (_multiSelect) { SetMultiSelect(false); return true; }
         if (_curPath.Length > 0) { OnUp(this, EventArgs.Empty); return true; }
         return false;                                // 已在库根
     }
 
-    // 锁定加密库
     public void LockVault()
     {
         try { _vault.Lock(); } catch { }
@@ -241,10 +233,8 @@ public partial class VaultPage : ContentPage
         if (Handler is null) return;
         try { UpdatePermBanner(); }
         catch { /* 权限横幅刷新失败不阻断 */ }
-        // 长任务中 native 持库互
         if (VaultService.LongOps > 0)
         {
-            // 切过后台已挂起
             if (VaultService.IsLockPending) ShowLockedUi();
             return;
         }
@@ -256,7 +246,8 @@ public partial class VaultPage : ContentPage
     private static void SetView(VisualElement v, bool on)
     {
         if (!on) { UiFx.Hide(v); return; }
-        if (v.IsVisible) { v.Opacity = 1; v.TranslationY = 0; return; }
+        // 淡出中别抢
+        if (v.IsVisible && !UiFx.IsBusy(v)) { v.Opacity = 1; v.TranslationY = 0; return; }
         UiFx.FadeIn(v);
     }
 
@@ -277,7 +268,6 @@ public partial class VaultPage : ContentPage
         UpdateBioButtons(exists, false);
     }
 
-    // 三态切换
     private void RefreshState()
     {
         bool exists = VaultService.Exists(_vaultDir);
@@ -286,7 +276,6 @@ public partial class VaultPage : ContentPage
         if (!unlocked)
         {
             Secret.Wipe(s_passphrase); s_passphrase = null; CancelThumbs();
-            // 从浏览态掉到锁
             if (wasBrowsing && !LblLockReason.IsVisible)
             {
                 string r = VaultService.ConsumeLockReason();
@@ -298,12 +287,10 @@ public partial class VaultPage : ContentPage
         SetView(SetupView, !exists);
         SetView(UnlockView, exists && !unlocked);
         SetView(BrowseView, unlocked);
-        // 索引损坏放行
         DamageBanner.IsVisible = unlocked && _vault.IsIndexDamaged;
 
         if (unlocked)
         {
-            // 已在浏览同一目
             if (!wasBrowsing || _curPath != _loadedPath) LoadDir();
             NoteActivity();
         }
@@ -311,12 +298,10 @@ public partial class VaultPage : ContentPage
         UpdatePqcButtons(exists, unlocked);
     }
 
-    // 空闲续期
+    // 空闲续期计时器
     private void NoteActivity()
     {
-        // 长任务进行
         if (VaultService.LongOps > 0) return;
-        // 检查
         lock (s_noteGate)
         {
             long now = Environment.TickCount64;
@@ -337,21 +322,18 @@ public partial class VaultPage : ContentPage
             EnsureThumbsForRange(e.FirstVisibleItemIndex, e.LastVisibleItemIndex + ThumbLookahead);
     }
 
-    // 生物识别
     private void UpdateBioButtons(bool exists, bool unlocked)
     {
         bool on = exists && BiometricVault.HasCredential(_vaultDir);
         bool avail = BiometricVault.IsAvailable();
         bool pqc = exists && PqcVault.HasCredential(_vaultDir);
         BtnBioUnlock.IsVisible = exists && !unlocked && avail && (pqc || on);
-        // 解锁态下已有
         bool canToggle = exists && avail && (on || !unlocked || s_passphrase is not null);
         BtnBioToggle.IsVisible = canToggle;
         BtnBioToggle.Text = on ? L10n.T("关闭指纹或面容解锁") : L10n.T("开启指纹或面容解锁");
         BioItem.Text = on ? L10n.T("关闭指纹或面容") : L10n.T("开启指纹或面容");
     }
 
-    // 二级菜单
     private async void OnPqcManage(object? sender, EventArgs e)
     {
         if (!PqcVault.IsAvailable())
@@ -393,7 +375,10 @@ public partial class VaultPage : ContentPage
         if (err is not null)
             await DisplayAlertAsync(L10n.T("后量子保护"), err, L10n.T("确定"));
         else
+        {
             Preferences.Default.Remove(PqcOffKey(_vaultDir));
+            Services.AchievementService.Observe(AdvEvents.PqcEnabled);
+        }
         RefreshState();
     }
 
@@ -403,7 +388,6 @@ public partial class VaultPage : ContentPage
         PqcItem.Text = on ? L10n.T("关闭后量子保护") : L10n.T("开启后量子保护");
     }
 
-    // 生物识别解锁
     private async void OnBioUnlock(object? sender, EventArgs e)
     {
         SetBusy(true);
@@ -412,7 +396,6 @@ public partial class VaultPage : ContentPage
         try
         {
             int epoch = VaultService.LockEpoch;
-            // 优先后量子凭据
             pwd = pqc ? await PqcVault.UnsealAsync(_vaultDir)
                       : await BiometricVault.LoadAsync(_vaultDir);
             if (!VaultService.IsLockEpochCurrent(epoch)) return;
@@ -434,7 +417,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 开关切换
     private async void OnBioToggle(object? sender, EventArgs e) => await ToggleBio();
 
     private async Task ToggleBio()
@@ -480,7 +462,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 解锁页用内联提
     private async Task ReportBioError(string title, string msg)
     {
         if (_vault.IsUnlocked) { await DisplayAlertAsync(title, msg, L10n.T("确定")); return; }
@@ -505,7 +486,6 @@ public partial class VaultPage : ContentPage
                 await DisplayAlertAsync(L10n.T("未关闭"), L10n.T("指纹或面容验证未通过。"), L10n.T("确定"));
                 return;
             }
-            // 解锁态下顺手补
             if (s_passphrase is null) s_passphrase = (byte[])pwd.Clone();
             BiometricVault.Clear(_vaultDir);
             RefreshState();
@@ -545,7 +525,6 @@ public partial class VaultPage : ContentPage
 
     private int _loadVer;
 
-    // 恢复上次浏览目
     private string RestoreLastPath()
     {
         string saved = VaultLastPos.Load(_vault);
@@ -587,7 +566,6 @@ public partial class VaultPage : ContentPage
                     { if (ver == _loadVer && IsBrowsing) StartThumbs(items); });
                 });
             });
-            // 空间统计独立回
             _ = Task.Run(() =>
             {
                 try
@@ -611,9 +589,7 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 目录切换滑入
-    // 先等重布局落定
-    // 看起来像没动画）
+    // 目录切换时列表横向滑一下。版本号用来作废上一次没跑完的动画
     private int _listAnimVer;
 
     private async Task AnimateListAsync(int dir)
@@ -625,7 +601,7 @@ public partial class VaultPage : ContentPage
             FileList.Opacity = 0;
             FileList.TranslationX = dir * 60;
             await Task.Delay(16);
-            if (ver != _listAnimVer) return;   // 已有
+            if (ver != _listAnimVer) return;   // 已经有更新的动画在跑，这个作废
             if (FileList.Handler is null) { FileList.Opacity = 1; return; }
             await Task.WhenAll(
                 FileList.FadeTo(1, 220, Easing.CubicOut),
@@ -647,7 +623,6 @@ public partial class VaultPage : ContentPage
         EnsureThumbsForRange(0, InitialThumbWindow);
     }
 
-    // 仅给
     private void EnsureThumbsForRange(int from, int to)
     {
         if (_thumbItems is null) return;
@@ -664,7 +639,6 @@ public partial class VaultPage : ContentPage
             lock (_thumbSync)
             {
                 if (_thumbQueued.Contains(it.RelPath)) continue;
-                // 失败最多重试
                 if (_thumbTries.GetValueOrDefault(it.RelPath) >= 3) continue;
                 _thumbQueued.Add(it.RelPath);
             }
@@ -694,7 +668,6 @@ public partial class VaultPage : ContentPage
             catch { }
             finally
             {
-                // 代次不符则丢弃
                 lock (_thumbSync)
                 {
                     if (ReferenceEquals(_thumbCts, cts))
@@ -755,7 +728,6 @@ public partial class VaultPage : ContentPage
         string p2 = SetupPwd2.Text ?? "";
         if (p1.Length == 0) { SetupMsg.Text = L10n.T("密码不能为空"); SetupMsg.IsVisible = true; return; }
         if (p1 != p2) { SetupMsg.Text = L10n.T("两次输入不一致"); SetupMsg.IsVisible = true; return; }
-        // 强度不足给二次
         if (!PasswordPolicy.Check(p1, out string weak))
         {
             if (!await DisplayAlertAsync(L10n.T("密码强度不足"), weak + L10n.T("\n仍要使用这个密码？"), L10n.T("继续"), L10n.T("重新输入")))
@@ -780,19 +752,16 @@ public partial class VaultPage : ContentPage
                 VaultService.InitEx(_vaultDir, mode, comp);   
                 _vault.Open(_vaultDir);
                 _vault.Unlock(pw!);
-                // 建库即生成恢复
                 recoveryCode = _vault.GenRecoveryCode();
                 _vault.CreateRecovery(recoveryCode);
             });
             await SecureStorage.Default.SetAsync(RecoveryKey, recoveryCode!);
-            // 建库即登记
             if (PqcVault.CanEnable())
                 pqcErr = await PqcVault.EnableAsync(_vaultDir, pw!);
             else
                 pqcErr = L10n.T("当前设备不支持生物ID验证，后量子保护未开启；密码解锁不受影响。");
             SetupPwd.Text = ""; SetupPwd2.Text = "";
             SetupMsg.IsVisible = false;
-            // 建库口令即
             Secret.Wipe(s_passphrase);
             s_passphrase = (byte[])pw!.Clone();
             RefreshState();
@@ -823,9 +792,7 @@ public partial class VaultPage : ContentPage
         await DoUnlock(code, true, VaultService.LockEpoch);   // 入参所有权移交
     }
 
-    // secret 为 NUL 结尾 byte[]；本方法接
     // epoch 由调用方
-    // 期间离开加密库
     private async Task DoUnlock(byte[] secret, bool isRecovery, int epoch)
     {
         SetBusy(true);
@@ -846,7 +813,6 @@ public partial class VaultPage : ContentPage
                 if (!_vault.IsOpen) _vault.Open(_vaultDir);
                 if (isRecovery)
                 {
-                    // 恢复密钥先换出
                     real = _vault.RecoverPassphrase(secret);
                     if (real is null) throw new Exception(L10n.T("恢复密钥无效"));
                     _vault.Unlock(real);
@@ -856,7 +822,6 @@ public partial class VaultPage : ContentPage
                     _vault.Unlock(secret);
                     real = secret;   // 同一引用
                 }
-                // native 解锁期间用户已
                 if (!VaultService.IsLockEpochCurrent(epoch))
                 {
                     try { _vault.Lock(); } catch { }
@@ -883,7 +848,6 @@ public partial class VaultPage : ContentPage
             UnlockMsg.IsVisible = false;
             _curPath = RestoreLastPath();
             RefreshState();
-            // 老库补登记
             await AutoEnablePqcAsync(real!, epoch);
             // 解锁
             _ = Task.Run(() =>
@@ -893,7 +857,7 @@ public partial class VaultPage : ContentPage
                 catch { }
                 finally { VaultService.EndLongOp(); }
             });
-            // 锁态下点
+            // 锁着的时候点了重建索引，这儿补上
             if (_reindexAfterUnlock)
             {
                 _reindexAfterUnlock = false;
@@ -914,7 +878,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 老库自动补开
     private static readonly HashSet<string> s_pqcAutoTried = new(StringComparer.Ordinal);
     private static string PqcOffKey(string dir) => "pqc_user_off_" + dir;
 
@@ -925,13 +888,19 @@ public partial class VaultPage : ContentPage
         if (!s_pqcAutoTried.Add(_vaultDir)) return;
         if (!VaultService.IsLockEpochCurrent(epoch)) return;
         byte[] tmp = (byte[])pass.Clone();
-        try { await PqcVault.EnableAsync(_vaultDir, tmp); }
+        bool pqcOk = false;
+        try
+        {
+            var pqcErr = await PqcVault.EnableAsync(_vaultDir, tmp);
+            pqcOk = pqcErr is null;
+        }
         catch { }
         finally
         {
             MainActivity.ReleaseExternalLaunch();
             Secret.Wipe(tmp);
         }
+        if (pqcOk) Services.AchievementService.Observe(AdvEvents.PqcEnabled);
         if (VaultService.IsLockEpochCurrent(epoch)) RefreshState();
     }
 
@@ -945,7 +914,6 @@ public partial class VaultPage : ContentPage
         RefreshState();
     }
 
-    // 更改库目录
     private void OnChangeDir(object? sender, EventArgs e)
     {
         try
@@ -976,7 +944,6 @@ public partial class VaultPage : ContentPage
         }
         try
         {
-            // 切换目录前关闭
             try { _vault.Close(); } catch { }
             _vaultDir = path;
             _loadedPath = null;   // 强制下轮 RefreshState 全量重
@@ -1003,7 +970,6 @@ public partial class VaultPage : ContentPage
         await OpenOrEnter(item);
     }
 
-    // 点目录进入；点文
     private async Task OpenOrEnter(VaultItem item)
     {
         if (item.IsDir) { _navDir = 1; _curPath = item.RelPath; LoadDir(); return; }
@@ -1024,10 +990,8 @@ public partial class VaultPage : ContentPage
             if (idx < 0) { imgs.Add(item); idx = imgs.Count - 1; }
             PauseThumbs();   // 画廊优先
             var page = new ImageViewerPage(_vault, imgs, idx);
-            // 画廊关闭即恢复
             // OnAppearing
             page.Disappearing += (_, _) => ResumeThumbs();
-            // 画廊里勾选
             page.Disappearing += (_, _) =>
             {
                 if (imgs.Any(i => i.IsSelected))
@@ -1044,7 +1008,18 @@ public partial class VaultPage : ContentPage
         // 文本类后缀
         if (VaultItem.IsTextName(item.Name))
         {
-            await OpenPreview(item, false);
+            // 编辑器自带只读查看，文本预览是重复入口，不列
+            string? t = await Sheet.ShowAsync(item.Name, L10n.T("取消"), null,
+                L10n.T("文本编辑"), L10n.T("十六进制预览"),
+                L10n.T("打开"), L10n.T("移出加密库"), L10n.T("导出到文件"));
+            switch (t)
+            {
+                case var _ when t == L10n.T("文本编辑"): await OpenEditor(item); break;
+                case var _ when t == L10n.T("十六进制预览"): await OpenPreview(item, true); break;
+                case var _ when t == L10n.T("打开"): await OpenItem(item); break;
+                case var _ when t == L10n.T("移出加密库"): await MoveOut(item); break;
+                case var _ when t == L10n.T("导出到文件"): await ExportFile(item); break;
+            }
             return;
         }
 
@@ -1072,6 +1047,18 @@ public partial class VaultPage : ContentPage
         finally { SetBusy(false); }
     }
 
+    // 文本编辑：可改，改完写回密文
+    private async Task OpenEditor(VaultItem item)
+    {
+        try
+        {
+            SetBusy(true);
+            await Navigation.PushAsync(new TextEditorPage(_vault, item.RelPath, item.Name, item.Size), false);
+        }
+        catch (Exception ex) { ShowError(L10n.T("打开编辑器失败"), ex.Message); }
+        finally { SetBusy(false); }
+    }
+
     // 视频
     private async Task OpenVideo(VaultItem item)
     {
@@ -1079,7 +1066,6 @@ public partial class VaultPage : ContentPage
         try
         {
             SetBusy(true);
-            // 与「打开」共用 cache/preview 分目
             string root = Path.Combine(FileSystem.CacheDirectory, "preview");
             Directory.CreateDirectory(root);
             dir = Path.Combine(root, Hash8(item.RelPath));
@@ -1090,10 +1076,9 @@ public partial class VaultPage : ContentPage
 
             PauseThumbs();   // 播放优先
             await ExportSiblingSubtitleAsync(item, dir);
-            // 页面重进时字幕
+            // 播放器页面重进时再导一次字幕，播放器那边要能拿到文件路径
             var page = new VideoViewerPage(virtualPath, item.Name, dir, _vault, item.RelPath,
                 async () => await ExportSiblingSubtitleAsync(item, dir));
-            // 播放页关闭即恢
             page.Disappearing += (_, _) => ResumeThumbs();
             await Navigation.PushAsync(page, false);
         }
@@ -1105,7 +1090,6 @@ public partial class VaultPage : ContentPage
         finally { SetBusy(false); }
     }
 
-    // 库内同名 .srt/.ass 一并导
     // 边界
     private async Task ExportSiblingSubtitleAsync(VaultItem item, string dir)
     {
@@ -1140,15 +1124,12 @@ public partial class VaultPage : ContentPage
         catch (Exception ex) { MainApplication.LogCaught("video-subtitle-export", ex); }
     }
 
-    // 打开
     private async Task OpenItem(VaultItem item)
     {
         string tmp = "";
         try
         {
             SetBusy(true);
-            // 按条目分目录、文
-            // 又能让系统应用
             string root = Path.Combine(FileSystem.CacheDirectory, "preview");
             Directory.CreateDirectory(root);
             string dir = Path.Combine(root, Hash8(item.RelPath));
@@ -1171,14 +1152,12 @@ public partial class VaultPage : ContentPage
         finally { SetBusy(false); }
     }
 
-    // 导入/导出进度
     private void OnVaultProgress(ulong done, ulong total)
     {
         if (total == 0) return;
         double pct = (double)done / total * 100;
         MainThread.BeginInvokeOnMainThread(() => { PathLabel.Text = L10n.F("处理中 {0:F0}%", pct); });
     }
-    // 移出加密库
     private async Task MoveOut(VaultItem item)
     {
         bool confirmed = await DisplayAlertAsync(L10n.T("移出加密库"),
@@ -1198,7 +1177,6 @@ public partial class VaultPage : ContentPage
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                     if (!File.Exists(origin))
                     {
-                        // 流式解密直写目
                         int ofd = LibcNative.open(origin,
                             LibcNative.O_WRONLY | LibcNative.O_CREAT | LibcNative.O_TRUNC, 0x180);
                         if (ofd < 0) throw new Exception(L10n.T("无法写入原路径"));
@@ -1212,7 +1190,6 @@ public partial class VaultPage : ContentPage
             }
             if (!restored)
             {
-                // 原路径不可用/已
                 string dir2 = VaultStorageHelper.ExportDir();
                 dst = Path.Combine(dir2, item.Name);
                 if (File.Exists(dst))
@@ -1248,7 +1225,6 @@ public partial class VaultPage : ContentPage
         finally { SetBusy(false); }
     }
 
-    // 原路径记录
     private const string OriginPrefix = "vault_origin:";
 
     private static void RememberOrigin(string rel, string origin)
@@ -1335,7 +1311,6 @@ public partial class VaultPage : ContentPage
         catch (Exception ex) { ShowError(L10n.T("导入失败"), ex.Message); }
     }
 
-    // 单文件移入
     private async Task MoveInFiles(int algo)
     {
         List<FileResult> picked;
@@ -1371,14 +1346,12 @@ public partial class VaultPage : ContentPage
         await RunImport(jobs, removeSrc, null, algo: algo);
     }
 
-    // 整目录移入
     private async Task MoveInDirectory(int algo)
     {
         try
         {
             if (Platform.CurrentActivity is not Android.App.Activity act)
             { ShowError(L10n.T("无法选择目录"), L10n.T("当前界面不可用")); return; }
-            // native 按真实路径直开
             if (!VaultStorageHelper.HasAllFilesAccess())
             {
                 ShowError(L10n.T("需要「所有文件访问」权限"),
@@ -1417,7 +1390,6 @@ public partial class VaultPage : ContentPage
                     Rel = _curPath.Length == 0 ? $"{top}/{inner}" : $"{_curPath}/{top}/{inner}",
                     MakeDirs = true,
                 });
-                // 自顶向下登记每
                 string rel = relTop;
                 string sd = root;
                 if (!dirMtimes.ContainsKey(rel)) dirMtimes[rel] = DirMtime(root);
@@ -1441,7 +1413,6 @@ public partial class VaultPage : ContentPage
     {
         try
         {
-            // 入库前空间预检
             long need = 0;
             foreach (var j in jobs) need += Math.Max(0, SrcSize(j.Src));
             long avail = 0;
@@ -1480,7 +1451,6 @@ public partial class VaultPage : ContentPage
         if (removeSrc) msg += L10n.T("，原文件已删除");
         if (r.Notes is { Count: > 0 }) msg += "\n" + string.Join("\n", r.Notes);
         if (r.Errors.Count > 0) msg += "\n" + string.Join("\n", r.Errors);
-        // 仅在全部成功
         if (removeSrc && r.Failed == 0 && pruneRoot is not null)
             VaultStorageHelper.PruneEmptyDirs(pruneRoot);
         await DisplayAlertAsync(r.Remaining > 0 ? L10n.T("已取消") : L10n.T("移入完成"), msg, L10n.T("确定"));
@@ -1488,7 +1458,6 @@ public partial class VaultPage : ContentPage
 
     // 批量入库
     // 不分批
-    // native 每完成一项即回
     private BatchResult ImportBatch(BatchTracker tracker, CancellationToken ct,
         List<ImportJob> jobs, bool removeSrc, Dictionary<string, long>? dirMtimes, int algo)
     {
@@ -1502,7 +1471,7 @@ public partial class VaultPage : ContentPage
         var errors = new List<string>();
         var notes = new List<string>();
         var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // 本次操作已占用
+        // 本次操作已占用的目标路径，用来挡重复项
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _vault.ImportBegin();   // 整次任务只派生
         try
@@ -1577,7 +1546,7 @@ public partial class VaultPage : ContentPage
                     return;
                 }
                 long srcLen = meta[k].Len;
-                // 入库大小必须
+                // 入库大小必须和源一致，不符说明存的是残件
                 if (srcLen > 0 && _vault.TryGetAttr(job.Rel, out ulong got, out _) && got != (ulong)srcLen)
                     errors.Add(L10n.F("注意：{0}：入库 {1} 字节，源 {2} 字节（大小不符，已存残缺）", job.Name, got, srcLen));
                 RememberOrigin(job.Rel, job.Src);
@@ -1598,11 +1567,7 @@ public partial class VaultPage : ContentPage
                 try
                 {
                     // 取消探针
-                    // 压到「当前文件跑
-                    // 逐项进度回调来
-                    // 跨批导入
-                    // 视频拆子批不压
-                    // 子批回调索引映
+                    // 跨批导入拆子批，子批回调按索引映射
                     var norm = new List<int>(meta.Count);
                     var vids = new List<int>(meta.Count);
                     for (int k = 0; k < meta.Count; k++)
@@ -1631,7 +1596,7 @@ public partial class VaultPage : ContentPage
                         }
                         catch (Exception ex)
                         {
-                            // 单段失败不吞另
+                            // 单段失败只算这一段，另一段照跑
                             if (errors.Count < 20) errors.Add(L10n.F("批量导入失败：{0}", ex.Message));
                             segStates.Add((idxs,
                                 Enumerable.Repeat(VDiskStatus.Internal, idxs.Count).ToList()));
@@ -1675,7 +1640,6 @@ public partial class VaultPage : ContentPage
         return new BatchResult(ok, failed, remaining, "", errors, notes);
     }
 
-    // 库内同名冲突改
     private string ReserveImportRel(string rel, HashSet<string> claimed)
     {
         if (!claimed.Contains(rel) && !_vault.TryGetAttr(rel, out _, out _))
@@ -1740,9 +1704,6 @@ public partial class VaultPage : ContentPage
         public bool MakeDirs;        // 整目录移入
     }
 
-    // 逐层建库内目录
-    // dirMtimes 给「库内相对目录 →
-    // 取不到传 0
     private void EnsureVaultDirs(string relFile, HashSet<string> made, Dictionary<string, long>? dirMtimes)
     {
         int idx = relFile.LastIndexOf('/');
@@ -1761,7 +1722,7 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 源目录时间戳
+    // 源目录时间戳，取不到就当没有
     private static long DirMtime(string dir)
     {
         try { return new DateTimeOffset(Directory.GetLastWriteTimeUtc(dir)).ToUnixTimeSeconds(); }
@@ -1774,7 +1735,6 @@ public partial class VaultPage : ContentPage
             System.Text.Encoding.UTF8.GetBytes(s))
             .Take(4).Aggregate("", (a, b) => a + b.ToString("x2"));
 
-    // 清掉 1 天
     private static void PrunePreview(string root, string keep)
     {
         try
@@ -1794,13 +1754,39 @@ public partial class VaultPage : ContentPage
         catch { }
     }
 
-    private async void OnNewFolder(object? sender, EventArgs e)
+    private void OnNewFolder(object? sender, EventArgs e)
     {
-        string? name = await DisplayPromptAsync(L10n.T("新建目录"), L10n.T("目录名"));
-        if (string.IsNullOrWhiteSpace(name)) return;
+        NewFolderName.Text = "";
+        NewFolderErr.IsVisible = false;
+        UiFx.Reveal(NewFolderOverlay);
+        NewFolderName.Focus();
+    }
+
+    private void OnNewFolderCancel(object? sender, EventArgs e) => UiFx.Hide(NewFolderOverlay);
+
+    private void OnNewFolderCompleted(object? sender, EventArgs e) => _ = CreateNewFolder();
+
+    private async void OnNewFolderApply(object? sender, EventArgs e) => await CreateNewFolder();
+
+    private async Task CreateNewFolder()
+    {
+        string name = (NewFolderName.Text ?? "").Trim();
+        if (name.Length == 0 || name.IndexOfAny(new[] { '/', '\\' }) >= 0)
+        {
+            NewFolderErr.Text = L10n.T("目录名不能为空或含斜杠");
+            NewFolderErr.IsVisible = true;
+            return;
+        }
+        string rel = _curPath.Length == 0 ? name : $"{_curPath}/{name}";
+        if (_vault.TryGetAttr(rel, out _, out _))
+        {
+            NewFolderErr.Text = L10n.F("已存在：{0}", name);
+            NewFolderErr.IsVisible = true;
+            return;
+        }
+        UiFx.Hide(NewFolderOverlay);
         try
         {
-            string rel = _curPath.Length == 0 ? name : $"{_curPath}/{name}";
             await Task.Run(() => _vault.CreateDir(rel));
             LoadDir();
         }
@@ -1827,7 +1813,6 @@ public partial class VaultPage : ContentPage
         finally { SetBusy(false); }
     }
 
-    // 恢复密钥管理
     private async void OnRecovery(object? sender, EventArgs e)
     {
         if (!_vault.IsUnlocked) { await DisplayAlertAsync(L10n.T("提示"), L10n.T("请先解锁加密库"), L10n.T("确定")); return; }
@@ -1892,7 +1877,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 剪贴板敏感内容
     // 30s 后自动清空
     private static async Task CopySensitiveAsync(string text)
     {
@@ -1936,8 +1920,6 @@ public partial class VaultPage : ContentPage
     }
 
     // 重建索引
-    // 未解锁时先走本
-    // 锁态下不暴露任
     private bool _reindexAfterUnlock;
 
     private async void OnReindex(object? sender, EventArgs e)
@@ -1956,7 +1938,7 @@ public partial class VaultPage : ContentPage
         await RunReindexAsync();
     }
 
-    // 全库完整性自检
+    // 全库完整性自检：逐文件 verify_ptd（只验不解、不落盘）+ 索引/盘面交叉核对。
     private async void OnIntegrityCheck(object? sender, EventArgs e)
     {
         if (!VaultService.Exists(_vaultDir))
@@ -1999,7 +1981,6 @@ public partial class VaultPage : ContentPage
         await DisplayAlertAsync(ok ? L10n.T("自检通过") : L10n.T("自检发现问题"), string.Join("\n", lines), L10n.T("确定"));
     }
 
-    // 格式化加密库
     private async void OnFormatVault(object? sender, EventArgs e)
     {
         if (!VaultService.Exists(_vaultDir))
@@ -2026,6 +2007,8 @@ public partial class VaultPage : ContentPage
                         () => ct.IsCancellationRequested);
                 }));
             if (Handler is null) return;
+            _curPath = "";
+            _loadedPath = null;
             RefreshState();
             if (rep.Cancelled)
                 await DisplayAlertAsync(L10n.T("已取消"), L10n.T("格式化已取消。"), L10n.T("确定"));
@@ -2085,7 +2068,6 @@ public partial class VaultPage : ContentPage
                 default: return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
             }
         }
-        // 目录始终优先
         return items.OrderByDescending(i => i.IsDir).ThenBy(i => i, Comparer<VaultItem>.Create(Cmp)).ToList();
     }
 
@@ -2184,7 +2166,7 @@ public partial class VaultPage : ContentPage
         catch (Exception ex) { ShowError(L10n.T("库设置失败"), ex.Message); }
     }
 
-    // vault.meta 的 default_mode /
+    // vault.meta 的 default_mode，库级默认加密模式，新建文件跟着它走
     private (int Mode, int Policy) ReadVaultDefaults()
     {
         try
@@ -2207,7 +2189,7 @@ public partial class VaultPage : ContentPage
     private void RefreshVaultSettingsChoices()
     {
         var (mode, policy) = ReadVaultDefaults();
-        // 全量列出
+        // 全量列出并标注
         _vaultSettingsAlgos = FileCryptoService.Modes().ToList();
         int algoIdx = _vaultSettingsAlgos.FindIndex(m => (int)m.Mode == mode);
         int compIdx = Array.IndexOf(CompressLevels, policy);
@@ -2276,7 +2258,7 @@ public partial class VaultPage : ContentPage
         }
         finally { _bulkUpdating = false; }
         _multiSelect = on;
-        if (!on) _rangeAnchor = -1;
+        if (!on) { _rangeAnchor = -1; _suppressTap = false; _longPressAt = 0; }
         SetView(NormalBar, !on);
         SetView(SelectBar, on);
         if (on) UpdateSelectHint();
@@ -2306,7 +2288,6 @@ public partial class VaultPage : ContentPage
         UpdateSelectHint();
     }
 
-    // 左滑到底切换选
     private void OnSelectSwipe(object? sender, EventArgs e)
     {
         VaultItem? item = sender switch
@@ -2331,7 +2312,6 @@ public partial class VaultPage : ContentPage
         }
         else if (_rangeAnchor >= 0 && _rangeAnchor < items.Count && idx >= 0 && _rangeAnchor != idx)
         {
-            // 与上一次左滑
             int lo = Math.Min(_rangeAnchor, idx), hi = Math.Max(_rangeAnchor, idx);
             var want = SelectedItems();
             for (int i = lo; i <= hi; i++)
@@ -2356,7 +2336,7 @@ public partial class VaultPage : ContentPage
         return null;
     }
 
-    // 松手一律收起
+    // 松手一律收起，除非还在等下一次滑动
     private readonly HashSet<SwipeView> _closingSwipes = new();
 
     private void OnSwipeEnded(object? sender, SwipeEndedEventArgs e)
@@ -2376,7 +2356,6 @@ public partial class VaultPage : ContentPage
         RebuildSelection(CurrentItems().ToList());
     }
 
-    // 取消 = 清空选择并
     private void OnSelectNone(object? sender, EventArgs e) => SetMultiSelect(false);
 
     private void OnSelectInvert(object? sender, EventArgs e)
@@ -2388,7 +2367,6 @@ public partial class VaultPage : ContentPage
 
     // 区块
     // TapGestureRecognizer 会消费
-    // 改在 Touch 事件里自计
     private void OnItemGridHandlerChanged(object? sender, EventArgs e)
     {
         if (sender is not Grid g) return;
@@ -2396,7 +2374,6 @@ public partial class VaultPage : ContentPage
         pv.LongClickable = true;
         pv.LongClick -= OnNativeLongClick;
         pv.LongClick += OnNativeLongClick;
-        // 去掉平台选中态 ripple /
         try { pv.Foreground = null; pv.StateListAnimator = null; } catch { }
         Android.Views.IViewParent? p = pv.Parent;
         for (int i = 0; i < 3 && p is Android.Views.View v; i++)
@@ -2420,7 +2397,6 @@ public partial class VaultPage : ContentPage
         switch (ev.ActionMasked)
         {
             case Android.Views.MotionEventActions.Down:
-                // 长按后若 Tap 未触发
                 if (_suppressTap && Environment.TickCount64 - _lastMenuAt > 2500) _suppressTap = false;
                 _lpX = ev.RawX; _lpY = ev.RawY;
                 StartLongPress(v);
@@ -2494,7 +2470,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 页内无标题菜单
     private Task<string?> ShowMenuAsync(params string[] actions)
         => Sheet.ShowAsync(null, L10n.T("取消"),
             L10n.T("直接删除（不经过回收站）"), actions);
@@ -2530,7 +2505,7 @@ public partial class VaultPage : ContentPage
             ? SelectedItems() : new List<VaultItem> { clicked });
         if (targets.Count == 0) return;
         bool hasFile = targets.Any(t => !t.IsDir);
-        // 「直接删除」紧跟
+        // 「直接删除」紧挨「删除」，不进回收站
         var acts = new List<string> { L10n.T("移出"), L10n.T("重命名"), L10n.T("移动到…"), L10n.T("删除"),
             L10n.T("直接删除（不经过回收站）"), L10n.T("属性") };
         if (hasFile) acts.AddRange(new[] { L10n.T("文本预览"), L10n.T("十六进制预览") });
@@ -2608,7 +2583,6 @@ public partial class VaultPage : ContentPage
                     {
                         _vault.CopyFile(f.RelPath, dst, (d, t) =>
                         {
-                            // native 现已
                             tracker.ReportSlot(idx, d, f.Size);
                         }, () => ct.IsCancellationRequested, rewriteName: true);
                         tracker.EndSlot(idx, true);
@@ -2909,7 +2883,7 @@ public partial class VaultPage : ContentPage
         public ulong Total;
         public int FileCount, Compressed, Plain;
         public List<string> Algos = new();
-        // 单文件
+        // 单文件槽
         public bool Single;
         public int SingleComp = -1, SingleLevel;
 
@@ -2976,7 +2950,6 @@ public partial class VaultPage : ContentPage
         }
     }
 
-    // 无文件数上限
     private async Task StatPropertiesAsync(List<VaultItem> items, CancellationToken ct)
     {
         var st = new PropStat();
@@ -3204,6 +3177,8 @@ public partial class VaultPage : ContentPage
             });
         }
         finally { Secret.Wipe(pw); SetBusy(false); }
+        if (ok > 0)
+            Services.AchievementService.Observe(AdvEvents.ShareCreated, ok);
         string msg = L10n.F("已导出 {0} 个 .ptd", ok);
         if (errs.Count > 0) msg += "\n" + string.Join("\n", errs);
         if (last.Length > 0) msg += L10n.F("\n输出目录：{0}", VaultStorageHelper.ExportDir());
@@ -3211,7 +3186,6 @@ public partial class VaultPage : ContentPage
     }
 
     // 外部 .ptd → 解密到私有 cache →
-    // algo=0 沿用库默认
     private async Task ImportPtdFiles(int algo)
     {
         List<FileResult> picked;
@@ -3274,7 +3248,6 @@ public partial class VaultPage : ContentPage
     }
 
     // 页面已分离
-    // 对已销毁页面弹
     private async void ShowError(string title, string msg)
     {
         if (Handler is null) return;

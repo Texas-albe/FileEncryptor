@@ -1,16 +1,10 @@
 // 电源事件
 // 语义目标
-// 进入休眠/待机
-// 恢复后明文密钥
-// 恢复后强制上锁
-// 的窗口带着解锁
+// 1) 进入休眠/待机前主动上锁——休眠会把内存换到磁盘，若此刻盘仍解锁，
 // 快速启动
-// 进程可能
 // 实现说明
-// 不可见，签名易错
 // 回调约束
-// 必须有限时间内
-// 锁库调用可能阻
+// - 锁库调用可能阻塞，故只置「待上锁」标记，由 watchdog 线程实际执行锁定。
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -22,14 +16,12 @@
 
 #include "fe_common.h"
 
-// 休眠/恢复
 std::atomic<bool> g_power_suspend_pending{false};   // 已收到休眠通知
 std::atomic<bool> g_power_resumed{false};           // 已从休眠恢复
 
 #if defined(_WIN32)
 
 // 回调 ABI 固定
-// 三参数版本
 // 版本
 using PSRNSuspendType = ULONG;
 using PSRNCallback = ULONG (CALLBACK*)(PVOID, ULONG, PVOID);
@@ -65,18 +57,16 @@ static ULONG CALLBACK fe_pwr_callback(PVOID, ULONG type, PVOID) {
         g_power_suspend_pending = true;
         return 0;
     }
-    // 恢复类事件
     // 回调内只置原子
     g_power_resumed = true;
     g_power_suspend_pending = false;
     return 0;
 }
 
-// 声明原型并静态
-// RegisterSuspendResumeNot
+// RegisterSuspendResumeNotification
 // 但 GetProcAddress 拿不到
-// 是官方推荐做法
-// 注册函数指针
+// 是官方推荐做法。delay-load 保证老系统上不因缺 API 而加载失败。
+// 注册函数指针：签名 (HANDLE, PVOID) -> HANDLE
 typedef HANDLE (WINAPI* PSRNRegFn)(HANDLE, PVOID);
 typedef BOOL   (WINAPI* PSRNUnregFn)(void*);
 
@@ -85,7 +75,7 @@ static PSRNUnregFn g_unreg_fn = nullptr;
 static void*       g_power_notify = nullptr;
 static PSRNSubscribe g_sub{};   // 订阅参数须常驻
 
-// 注册电源通知
+// 注册电源通知（回调形态）：首参 = 指向订阅参数的指针，次参 = DEVICE_NOTIFY_CALLBACK(2)。
 // 指针
 void power_register() {
     g_reg_fn = (PSRNRegFn)&::RegisterSuspendResumeNotification;
@@ -130,7 +120,6 @@ void power_unregister() {}
 
 #endif
 
-// 供休眠路径/测试
 void power_request_lock(const char* reason) {
     fprintf(stderr, "[fe] power: lock requested (%s)\n", reason);
     g_power_suspend_pending = true;

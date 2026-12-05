@@ -165,7 +165,7 @@
         <Button Grid.Row="2" Text="{local:Zh 返回}" Clicked="OnClose"
                 Style="{StaticResource SecondaryButton}" Margin="0,10,0,0" />
 
-        <!-- 开启前的安全确 -->
+        <!-- 开启前的安全确认 -->
         <Grid x:Name="WarnOverlay" Grid.RowSpan="3" IsVisible="False"
               BackgroundColor="{StaticResource Scrim}">
             <Grid.GestureRecognizers>

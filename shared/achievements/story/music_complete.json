@@ -1,0 +1,22 @@
+{
+  "parent": "fileencryptor:story/root",
+  "display": {
+    "icon": "music_complete",
+    "title": {
+      "text": "听完一曲",
+      "text_en": "One Full Song",
+      "text_ru": "Песня до конца"
+    },
+    "description": {
+      "text": "完整听完一首加密曲目",
+      "text_en": "Listen to a track all the way through",
+      "text_ru": "Прослушать трек до конца"
+    },
+    "frame": "task"
+  },
+  "criteria": {
+    "hit": {
+      "trigger": "fileencryptor:music_complete"
+    }
+  }
+}

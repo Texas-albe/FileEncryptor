@@ -1,5 +1,4 @@
 // zip 导入
-// 受 vdisk 写入接口限制
 using System.IO.Compression;
 using FileEncryptorMobile.Services;
 
@@ -27,8 +26,7 @@ public static class ZipImportService
         var pfd = Android.OS.ParcelFileDescriptor.AdoptFd(fd);
         try
         {
-            // Java 流不是 .NET Stream：先整包读
-            // 容器本体上限 256MB
+            // Java 流不是 .NET Stream：先整包读进来再解包
             const long MaxZipBytes = 256L * 1024 * 1024;
             var zipBytes = new MemoryStream();
             var fis = new Java.IO.FileInputStream(pfd.FileDescriptor);
@@ -145,7 +143,6 @@ public static class ZipImportService
         }
     }
 
-    // 拒绝绝对路径、..、保
     private static bool IsValidEntry(string name)
     {
         if (name.Length == 0 || name.Length > 1024) return false;

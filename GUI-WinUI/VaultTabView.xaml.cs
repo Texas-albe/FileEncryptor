@@ -23,7 +23,6 @@ public sealed partial class VaultTabView : UserControl
         MountedVaultsList.ItemsSource = new List<MountedVault>(App.Settings.Current.MountedVaults);
     }
 
-    // 能力状态提示
     public void RefreshHint()
     {
         if (VaultHintBar == null) return;
@@ -42,6 +41,16 @@ public sealed partial class VaultTabView : UserControl
         if (item == null) return;
         await host.UnlockVaultDir(item.VaultDir);
         RefreshList();
+    }
+
+    private void OnVaultContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue) return;
+        if (args.Item is MountedVault mv && args.ItemContainer.ContentTemplateRoot is StackPanel panel && panel.Children.Count >= 2)
+        {
+            if (panel.Children[0] is TextBlock t0) t0.Text = mv.VaultDir;
+            if (panel.Children[1] is TextBlock t1) t1.Text = mv.MountPoint;
+        }
     }
 
     private void OnRefreshMounted(object sender, RoutedEventArgs e) => RefreshList();

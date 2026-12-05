@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using System;
 using System.IO;
 
@@ -15,6 +15,18 @@ public partial class App : Application
         "FileEncryptor", "GUI");
     private static readonly string CrashLogPath = Path.Combine(CrashLogDir, "crash.log");
 
+    private static string Describe(Exception ex)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int d = 0; ex != null && d < 6; d++, ex = ex.InnerException)
+        {
+            sb.Append(d == 0 ? "" : "  <- Inner ");
+            sb.Append(ex.GetType().FullName).Append(": ").AppendLine(ex.Message);
+            sb.AppendLine(ex.StackTrace);
+        }
+        return sb.ToString();
+    }
+
     private static void WriteCrashLog(string message)
     {
         try
@@ -27,24 +39,24 @@ public partial class App : Application
 
     public App()
     {
-        // 进程加固
-        Services.ProcessHardening.HardenImageLoad();   // P1-2 禁远程/低 IL 镜像
-        Services.ProcessHardening.Harden();            // P0-1 收紧进程对象 DACL
-        Services.ProcessHardening.DisableCrashDump();  // P1-3 排除出 WER
+        // 进程加固（顺序要紧：加载策略须早于任何非系统 DLL 加载）
+        Services.ProcessHardening.HardenImageLoad();   // 禁远程/低 IL 镜像
+        Services.ProcessHardening.Harden();            // 收紧进程对象 DACL
+        Services.ProcessHardening.DisableCrashDump();  // 排除出 WER
+        Services.RuntimeLog.Write("boot ctor");
         InitializeComponent();
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
-            // 仅记录异常类型
+            // 仅记录异常类型与消息
             if (e.ExceptionObject is Exception ex)
-                WriteCrashLog($"UnhandledException: {ex.GetType().Name}: {ex.Message}");
+                WriteCrashLog("UnhandledException: " + Describe(ex));
             else
                 WriteCrashLog("UnhandledException: non-Exception payload");
         };
         UnhandledException += (s, e) =>
         {
-            // 只记异常类型名
             WriteCrashLog("XamlUnhandledException: " + (e.Exception != null
-                ? $"{e.Exception.GetType().Name}: {e.Exception.Message}"
+                ? Describe(e.Exception)
                 : "null"));
             e.Handled = true;
         };
@@ -54,33 +66,47 @@ public partial class App : Application
     {
         try
         {
-            // 顺序要紧
-            // 控件模板里
-            // 放到 MainWindow 构造
+            Services.RuntimeLog.Write("boot launch");
+            Services.AchievementToastManager.Init();
+            if (!Services.SingleInstanceGuard.TryAcquire())
+            {
+                Services.RuntimeLog.Write("boot second instance");
+                Services.SingleInstanceGuard.SignalExisting();
+                Exit();
+                return;
+            }
+            // 顺序要紧：改的是控件模板用的画刷，得在 MainWindow 构造前刷好
             Services.NationalDayTheme.ApplyThemeOverrides();
-            // 成就加载与解锁弹窗
-            Services.AchievementService.Instance.Load();
+            // 先挂回调再 Load，Load 里就触发 tick 了，挂在后面收不到
             Services.AchievementService.Instance.Unlocked += def =>
             {
                 var lang = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
                 Services.AchievementToastManager.Instance.Show(def, lang);
             };
+            Services.AchievementService.Instance.Load();
+            Services.RuntimeLog.Write("boot ach loaded");
             MainWindow = new FileEncryptorGUI.MainWindow();
             MainWindow.Activate();
+            Services.RuntimeLog.Write("boot window up");
             // SystemBackdrop 必须
-            // 构造函数阶段 DWM
+            // 构造函数阶段 DWM 还没拿到窗口句柄，会被静默丢弃（表现为设了却完全不透明）
             // 文件关联
             if (MainWindow is FileEncryptorGUI.MainWindow mw)
             {
                 mw.ApplyBackdrop();
                 mw.AddFilesFromCommandLine(Environment.GetCommandLineArgs().Skip(1));
             }
+            Services.SingleInstanceGuard.Watch(() => MainWindow?.DispatcherQueue?.TryEnqueue(() =>
+                (MainWindow as FileEncryptorGUI.MainWindow)?.BringToFront()));
             // 主题取用户
             Theme.ApplyTheme(Settings.Current.Theme);
+            Services.RuntimeLog.Write("boot theme", Settings.Current.Theme.ToString());
 
-            // P2 调试检测
+            // 调试检测
             if (Services.ProcessHardening.IsDebuggerAttached())
                 _ = ShowDebuggerWarningAsync();
+            else
+                _ = ShowFirstRunTutorialAsync();
         }
         catch (Exception ex)
         {
@@ -89,7 +115,37 @@ public partial class App : Application
         }
     }
 
-    // P2 调试器告警
+    private async System.Threading.Tasks.Task ShowFirstRunTutorialAsync()
+    {
+        try
+        {
+            if (Settings.Current.FirstLaunchDone) return;
+            // 命令行带文件不算首启
+            if (Environment.GetCommandLineArgs().Length > 1) return;
+            // 等窗口真就绪再弹：XamlRoot 还没挂上时 ShowAsync 直接抛，
+            // 异常被吞掉、标记却已写盘，教程就永远不会再出现了
+            var root = await WaitForXamlRoot();
+            if (root == null) return;
+            // 先标后弹 杀进程也不再来一遍
+            Settings.Current.FirstLaunchDone = true;
+            Settings.Save();
+            await TutorialDialog.ShowAsync(root);
+        }
+        catch { }
+    }
+
+    // 窗口加载可能要好几秒（WinUI 首次启动更慢），轮询等 XamlRoot 就位
+    private async System.Threading.Tasks.Task<Microsoft.UI.Xaml.XamlRoot?> WaitForXamlRoot()
+    {
+        for (int i = 0; i < 80; i++)
+        {
+            await System.Threading.Tasks.Task.Delay(250);
+            var root = MainWindow?.Content?.XamlRoot;
+            if (root != null) return root;
+        }
+        return null;
+    }
+
     private async System.Threading.Tasks.Task ShowDebuggerWarningAsync()
     {
         try

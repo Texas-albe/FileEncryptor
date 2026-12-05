@@ -1,4 +1,3 @@
-// 库内目录选择器
 using FileEncryptorMobile.Services;
 
 namespace FileEncryptorMobile;
@@ -16,12 +15,12 @@ public partial class DirPickerPage : ContentPage
         _onPick = onPick;
         _path = startPath;
         VaultService.SessionLocked += OnSessionLocked;
+        DialogPageChrome.ApplyCard(this, modal: false);
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        // 部分 ROM push 无系统过渡
         UiFx.AppearFade(this, dy: 0, ms: 240);
         VaultService.SessionLocked -= OnSessionLocked;
         VaultService.SessionLocked += OnSessionLocked;
@@ -84,8 +83,6 @@ public partial class DirPickerPage : ContentPage
     {
         try
         {
-            // 先回列表页
-            // 若先跑任务本页
             await Navigation.PopAsync();
             await _onPick(_path);
         }

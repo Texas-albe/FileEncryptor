@@ -1,4 +1,3 @@
-// 解锁失败限次
 // 计数放 Preferences
 using Microsoft.Maui.Storage;
 
@@ -9,7 +8,6 @@ public static class AttemptLimiter
     private const string KeyCount = "unlock_fail_count";
     private const string KeyUntil = "unlock_block_until";
 
-    // 当前冷却剩余
     public static TimeSpan Remaining()
     {
         long until = Preferences.Default.Get(KeyUntil, 0L);
